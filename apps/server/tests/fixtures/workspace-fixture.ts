@@ -415,6 +415,54 @@ const archivedDocument = await api(`/api/workspaces/${workspaceId}/documents/${d
 assert.equal(archivedDocument.status, 404);
 assert.equal((await workspaceStore.documents.listRevisions(documentId)).length, 2, 'archiving preserves revisions');
 
+assert.equal(legacyProject!.repoKey ?? null, null);
+
+const captureUnlinked = await api(`/api/workspaces/${workspaceId}/capture`, {
+  method: 'POST',
+  body: JSON.stringify({ title: 'Idea without git' }),
+}, workspaceToken, 'cursor');
+assert.equal(captureUnlinked.status, 200);
+const unlinkedPayload = await json(captureUnlinked);
+assert.equal(unlinkedPayload.unlinked, true);
+assert.equal(unlinkedPayload.requirement.projectIds.length, 0);
+
+const captureLinked = await api(`/api/workspaces/${workspaceId}/capture`, {
+  method: 'POST',
+  headers: { 'x-forwarded-for': '203.0.113.10' },
+  body: JSON.stringify({
+    title: 'Align demo',
+    repoKey: 'git@github.com:Acme/Demo.git',
+    deployPath: '/tmp/kite-demo-a',
+    name: 'Demo',
+  }),
+}, workspaceToken, 'cursor');
+assert.equal(captureLinked.status, 200);
+const linkedPayload = await json(captureLinked);
+assert.equal(linkedPayload.repoKey, 'github.com/acme/demo');
+assert.equal(linkedPayload.createdProject, true);
+
+const captureAgain = await api(`/api/workspaces/${workspaceId}/capture`, {
+  method: 'POST',
+  body: JSON.stringify({
+    title: 'Align demo again',
+    repoKey: 'https://github.com/acme/demo.git',
+    deployPath: '/tmp/kite-demo-b',
+    name: 'Demo',
+  }),
+}, workspaceToken, 'cursor');
+const againPayload = await json(captureAgain);
+assert.equal(againPayload.projectId, linkedPayload.projectId);
+assert.equal(againPayload.createdProject, false);
+const aligned = await db.projects.findByRepoKey('github.com/acme/demo');
+assert.equal(aligned?.deployPath, '/tmp/kite-demo-a');
+
+const audit = await db.auditLogs.list({
+  action: 'workspace.post.capture',
+  tokenPrefix: workspaceToken.slice(0, 10),
+  actorIp: '203.0.113.10',
+});
+assert.ok(audit.total >= 1);
+
 const forbiddenRotate = await api(`/api/workspaces/${workspaceId}/token/rotate`, { method: 'POST' }, workspaceToken);
 assert.equal(forbiddenRotate.status, 403);
 

@@ -8,6 +8,7 @@ import { stdin as input, stdout as output } from 'process';
 import { packProject, type PackResult } from './pack.js';
 import { uploadZip } from './upload.js';
 import { getConfigPath, getKiteHome, maskToken, randomToken, readGlobalConfig, readLocalEnv, setGlobalConfig, writeGlobalConfig, writeLocalEnvValue, listProjectEnvs, resolveProjectConfig, envTokenKey, type ResolvedProjectConfig } from './home.js';
+import { getSecret, projectAccount, setSecret, workspaceAccount } from './credentials.js';
 import { LocalStore } from './local-store.js';
 import { startServe } from './serve.js';
 import { parseIgnoreOption } from './ignore.js';
@@ -17,7 +18,10 @@ import { runVerify } from './verify.js';
 import { runDoctor } from './doctor.js';
 import { runList, runStatus, runLogs, runRollback } from './ops.js';
 import { getTelemetryStatus, setTelemetryEnabled, setTelemetryEndpoint, getDefaultTelemetryEndpoint, reportPushStart } from './telemetry.js';
-import { registerWorkspaceCommands } from './workspace.js';
+import { registerWorkspaceCommands, writeInstructionPacks } from './workspace.js';
+import { runMcpServer } from './mcp.js';
+import { connectAgent, installSkill, isConnectAgent } from './connect.js';
+import { projectCommand } from './project-cmd.js';
 
 // @ts-ignore
 const cli = cac('kite');
@@ -58,13 +62,17 @@ cli.command('config:set <key> <value>', 'Set global configuration')
 
       if (resolved && resolved.config.projectId) {
         const tokenKey = envTokenKey(resolved.config.projectId, resolved.env);
-        const config = readGlobalConfig();
-        config.projectToken = { ...config.projectToken, [tokenKey]: value };
-        writeGlobalConfig(config);
-        console.log(chalk.green(`Set token for ${tokenKey}`));
+        setSecret(projectAccount(tokenKey), value);
+        console.log(chalk.green(`Set token for ${tokenKey} in the OS keychain`));
         return;
       }
-      console.log(chalk.yellow('No kite.config*.json found, setting as global token.'));
+      console.log(chalk.yellow('No kite.config*.json found, setting as admin token.'));
+    }
+
+    if (key === 'token') {
+      setSecret('admin', value);
+      console.log(chalk.green(`Set admin token in the OS keychain (${maskToken(value)})`));
+      return;
     }
 
     // serverUrl: 优先写入项目配置
@@ -118,15 +126,17 @@ cli.command('config:get <key>', 'Get global configuration')
 
       if (resolved && resolved.config.projectId) {
         const tokenKey = envTokenKey(resolved.config.projectId, resolved.env);
-        const projectToken = config.projectToken?.[tokenKey]
-          || (resolved.env ? config.projectToken?.[resolved.config.projectId] : undefined);
+        const projectToken = getSecret(projectAccount(tokenKey))
+          || (resolved.env ? getSecret(projectAccount(resolved.config.projectId)) : null);
         if (projectToken) {
           console.log(options.reveal ? projectToken : maskToken(projectToken));
           return;
         }
       }
     }
-    const value = (config as Record<string, string | undefined>)[key];
+    const value = key === 'token'
+      ? getSecret('admin') || undefined
+      : (config as Record<string, string | undefined>)[key];
     console.log(key === 'token' && !options.reveal ? maskToken(value) : value);
   });
 
@@ -1079,6 +1089,77 @@ cli.command('telemetry:endpoint <url>', 'Override telemetry ingest endpoint (use
     console.log(chalk.green('Telemetry endpoint updated.'));
     console.log(chalk.gray(`  ${value}`));
     console.log(chalk.gray('  Tip: KITE_TELEMETRY_ENDPOINT env var overrides this config value at runtime.'));
+  });
+
+cli.command('auth <action>', 'Store a platform token in the OS keychain')
+  .option('--token <token>', 'Token issued by the Kite console')
+  .option('--workspace <id>', 'Workspace id when storing a workspace token')
+  .action((action: string, options: any) => {
+    if (action !== 'set') {
+      console.error(chalk.red('Usage: kite auth set --token <token> [--workspace <id>]'));
+      process.exit(1);
+    }
+    if (!options.token) {
+      console.error(chalk.red('Missing --token'));
+      process.exit(1);
+    }
+    if (options.workspace) {
+      setSecret(workspaceAccount(options.workspace), options.token);
+      console.log(chalk.green(`Workspace token stored for ${options.workspace}`));
+      return;
+    }
+    setSecret('admin', options.token);
+    console.log(chalk.green('Admin token stored in the OS keychain'));
+  });
+
+cli.command('mcp', 'Run the Kite workspace MCP server on stdio')
+  .action(async () => {
+    await runMcpServer();
+  });
+
+cli.command('connect', 'Install Kite MCP for an agent and optionally the handbook')
+  .option('--agent <provider>', 'cursor|claude|codex|workbuddy|trae', { default: 'cursor' })
+  .option('--scope <scope>', 'project or global MCP config', { default: 'project' })
+  .option('--skill <where>', 'Also install the handbook: project or global')
+  .option('--cwd <dir>', 'Project directory')
+  .option('--command <bin>', 'MCP command', { default: 'kite' })
+  .action((options: any) => {
+    if (!isConnectAgent(options.agent)) {
+      console.error(chalk.red('Unsupported agent. Use cursor, claude, codex, workbuddy or trae.'));
+      process.exit(1);
+    }
+    const scope = options.scope === 'global' ? 'global' : 'project';
+    connectAgent(options.agent, { cwd: options.cwd, scope, command: options.command });
+    if (options.skill === 'project') writeInstructionPacks(options.cwd || process.cwd());
+    if (options.skill === 'global') installSkill(options.agent, 'global', options.cwd);
+  });
+
+cli.command('project <action> [id]', 'List or update project settings on the Kite server')
+  .option('--server <url>', 'Kite server URL')
+  .option('--token <token>', 'Admin token')
+  .option('--name <name>', 'Project name')
+  .option('--description <text>', 'Project description')
+  .option('--deploy-path <path>', 'Deploy path')
+  .option('--env <name>', 'Environment label')
+  .option('--pre-deploy <cmd>', 'Pre-deploy script')
+  .option('--post-deploy <cmd>', 'Post-deploy script')
+  .option('--clean-mode <mode>', 'merge, clean or clean-all')
+  .option('--protect-paths <globs>', 'Comma-separated protect globs')
+  .option('--json', 'JSON output')
+  .action(async (action: string, id: string | undefined, options: any) => {
+    try {
+      await projectCommand(action, id, {
+        ...options,
+        deployPath: options.deployPath,
+        preDeploy: options.preDeploy,
+        postDeploy: options.postDeploy,
+        cleanMode: options.cleanMode,
+        protectPaths: options.protectPaths,
+      });
+    } catch (error: any) {
+      console.error(chalk.red(error.message));
+      process.exit(1);
+    }
   });
 
 registerWorkspaceCommands(cli);

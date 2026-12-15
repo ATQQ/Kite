@@ -19,6 +19,7 @@ export const projects = sqliteTable('projects', {
   pm2AppName: text('pm2_app_name'),          // nullable: 绑定的 PM2 应用名，用于拉取进程资源
   pinnedAt: text('pinned_at'),               // nullable: 置顶时间，NULL = 未置顶
   lastOpenedAt: text('last_opened_at'),      // nullable: 最近一次进入详情页的时间
+  repoKey: text('repo_key').unique(),        // nullable: 规范化 git remote，跨机器对齐同一项目
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 });
@@ -114,8 +115,9 @@ export const telemetryEvents = sqliteTable('telemetry_events', {
 export const auditLogs = sqliteTable('audit_logs', {
   id: text('id').primaryKey(),
   createdAt: text('created_at').notNull(),
-  actor: text('actor').notNull(),              // 当前固定 'admin'
+  actor: text('actor').notNull(),              // 'admin' | 'workspace:<provider>'
   actorIp: text('actor_ip'),
+  tokenPrefix: text('token_prefix'),         // 发起请求的 Token 前缀，用于追溯这把 Key 做了什么
   action: text('action').notNull(),            // e.g. 'project.update'
   targetType: text('target_type'),             // 'project' | 'settings' | 'migration' | 'auth'
   targetId: text('target_id'),

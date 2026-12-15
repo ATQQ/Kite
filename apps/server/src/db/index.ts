@@ -59,6 +59,9 @@ const initDb = async () => {
   // Migration: add allow_cli_hooks (默认 0，禁止 CLI 内联脚本，避免 Token 泄漏导致任意命令执行)
   try { await client.execute(`ALTER TABLE projects ADD COLUMN allow_cli_hooks INTEGER DEFAULT 0`); } catch { /* exists */ }
 
+  try { await client.execute(`ALTER TABLE projects ADD COLUMN repo_key TEXT`); } catch { /* exists */ }
+  await client.execute(`CREATE UNIQUE INDEX IF NOT EXISTS idx_projects_repo_key ON projects(repo_key) WHERE repo_key IS NOT NULL;`);
+
   await client.execute(`
     CREATE TABLE IF NOT EXISTS categories (
       id TEXT PRIMARY KEY,
@@ -221,6 +224,8 @@ const initDb = async () => {
   await client.execute(`CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at);`);
   await client.execute(`CREATE INDEX IF NOT EXISTS idx_audit_logs_action ON audit_logs(action);`);
   await client.execute(`CREATE INDEX IF NOT EXISTS idx_audit_logs_target_id ON audit_logs(target_id);`);
+  try { await client.execute(`ALTER TABLE audit_logs ADD COLUMN token_prefix TEXT`); } catch { /* exists */ }
+  await client.execute(`CREATE INDEX IF NOT EXISTS idx_audit_logs_token_prefix ON audit_logs(token_prefix);`);
 
   await client.execute(`
     CREATE TABLE IF NOT EXISTS project_log_sources (
@@ -574,6 +579,11 @@ export const db = {
     async findById(id: string) {
       await ensureDbReady();
       const result = await ormDb.select().from(schema.projects).where(eq(schema.projects.id, id)).limit(1);
+      return result[0] || null;
+    },
+    async findByRepoKey(repoKey: string) {
+      await ensureDbReady();
+      const result = await ormDb.select().from(schema.projects).where(eq(schema.projects.repoKey, repoKey)).limit(1);
       return result[0] || null;
     },
     async findManyByIds(ids: string[]) {
@@ -978,6 +988,7 @@ export const db = {
       action: string;
       actor?: string;
       actorIp?: string | null;
+      tokenPrefix?: string | null;
       targetType?: string | null;
       targetId?: string | null;
       targetName?: string | null;
@@ -993,6 +1004,7 @@ export const db = {
         createdAt: new Date().toISOString(),
         actor: data.actor || 'admin',
         actorIp: data.actorIp ?? null,
+        tokenPrefix: data.tokenPrefix ?? null,
         action: data.action,
         targetType: data.targetType ?? null,
         targetId: data.targetId ?? null,
@@ -1015,6 +1027,8 @@ export const db = {
       action?: string;
       targetId?: string;
       targetType?: string;
+      tokenPrefix?: string;
+      actorIp?: string;
       from?: string;
       to?: string;
       limit?: number;
@@ -1025,6 +1039,8 @@ export const db = {
       if (filters.action) conds.push(eq(schema.auditLogs.action, filters.action));
       if (filters.targetId) conds.push(eq(schema.auditLogs.targetId, filters.targetId));
       if (filters.targetType) conds.push(eq(schema.auditLogs.targetType, filters.targetType));
+      if (filters.tokenPrefix) conds.push(eq(schema.auditLogs.tokenPrefix, filters.tokenPrefix));
+      if (filters.actorIp) conds.push(eq(schema.auditLogs.actorIp, filters.actorIp));
       if (filters.from) conds.push(gte(schema.auditLogs.createdAt, filters.from));
       if (filters.to) conds.push(lte(schema.auditLogs.createdAt, filters.to));
 
@@ -1041,6 +1057,8 @@ export const db = {
       if (filters.action) { whereParts.push('action = ?'); whereArgs.push(filters.action); }
       if (filters.targetId) { whereParts.push('target_id = ?'); whereArgs.push(filters.targetId); }
       if (filters.targetType) { whereParts.push('target_type = ?'); whereArgs.push(filters.targetType); }
+      if (filters.tokenPrefix) { whereParts.push('token_prefix = ?'); whereArgs.push(filters.tokenPrefix); }
+      if (filters.actorIp) { whereParts.push('actor_ip = ?'); whereArgs.push(filters.actorIp); }
       if (filters.from) { whereParts.push('created_at >= ?'); whereArgs.push(filters.from); }
       if (filters.to) { whereParts.push('created_at <= ?'); whereArgs.push(filters.to); }
       const whereSql = whereParts.length ? `WHERE ${whereParts.join(' AND ')}` : '';

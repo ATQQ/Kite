@@ -4,7 +4,9 @@ import crypto from 'node:crypto';
 import chalk from 'chalk';
 import readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
-import { getConfigPath, maskToken, readGlobalConfig, writeGlobalConfig } from './home.js';
+import { getSecret, setSecret, workspaceAccount } from './credentials.js';
+import { detectGitContext } from './repo-key.js';
+import { getKiteHome, maskToken, readGlobalConfig, writeGlobalConfig } from './home.js';
 
 export interface WorkspaceManifest {
   workspaceId: string;
@@ -49,6 +51,10 @@ async function readJson(res: Response): Promise<any> {
   const text = await res.text();
   if (!text) return null;
   try { return JSON.parse(text); } catch { return { error: text }; }
+}
+
+export async function workspaceRequest(auth: { serverUrl: string; token: string }, suffix: string, init: RequestInit = {}) {
+  return requestJson(auth.serverUrl, auth.token, suffix, init);
 }
 
 async function requestJson(serverUrl: string, token: string, suffix: string, init: RequestInit = {}) {
@@ -98,7 +104,7 @@ export function resolveWorkspaceAuth(options: CommandOptions = {}): WorkspaceAut
   }
   const token = options.token
     || process.env.KITE_WORKSPACE_TOKEN
-    || global.workspaceToken?.[workspaceId];
+    || getSecret(workspaceAccount(workspaceId));
   if (!token) {
     throw new Error(`Workspace token not found for ${workspaceId}. Run \`kite workspace init\` or pass --token.`);
   }
@@ -130,20 +136,20 @@ function workspaceInstruction() {
   const agentArg = '<cursor|claude|codex|workbuddy|trae>';
   return `## Kite Workspace Agent Workflow
 
-When this repository is part of a Kite Workspace, use the Kite CLI as the source of truth for requirements, tasks and documents.
+When this repository is part of a Kite Workspace, use Kite MCP tools first. CLI commands are the fallback.
 
-- Start work with \`kite task inbox --agent ${agentArg} --json\`.
-- Query existing work with \`kite requirement list --agent ${agentArg} --json\` and \`kite task list --agent ${agentArg} --json\`; inspect details with \`kite requirement show <id>\` and \`kite task show <id>\`.
-- Create requirements and tasks with \`kite requirement create\` and \`kite task create --requirement <id> --title "<title>"\`.
-- Claim only an assigned task or an unassigned task in the inbox with \`kite task claim <taskId> --agent ${agentArg}\`.
-- Report meaningful progress with \`kite task update <taskId> --agent ${agentArg} --status <status> --summary "<what changed>"\`.
-- Put durable process knowledge in \`kite doc push <file> --agent ${agentArg} --title "<title>" --kind <spec|design|handoff|report|note>\` and link it to the active requirement or task.
-- Before editing an existing document, run \`kite doc pull <docId> --agent ${agentArg}\`; never overwrite a revision conflict. Use \`kite doc link/unlink\` to maintain requirement and task links.
-- Do not write tokens into repository files. Tokens live in \`~/.kite/config.json\`.
+- Record an idea with MCP \`task_create\`. A git origin aligns the task to that repository; without git the task stays unlinked.
+- Take work with MCP \`task_inbox\` and \`task_claim\`.
+- Report progress with MCP \`task_update\`, and return a task with \`task_release\`.
+- CLI fallback: \`kite task inbox --agent ${agentArg} --json\`, \`kite task claim <taskId> --agent ${agentArg}\`, \`kite task update <taskId> --agent ${agentArg} --status <status> --summary "<what changed>"\`.
+- Create an explicit requirement with \`kite requirement create\`, or a task under one with \`kite task create --requirement <id> --title "<title>"\`.
+- Put durable notes in \`kite doc push <file> --agent ${agentArg} --title "<title>" --kind <spec|design|handoff|report|note>\`.
+- Before editing an existing document, run \`kite doc pull <docId> --agent ${agentArg}\`.
+- Do not write tokens into repository files. Tokens stay in the OS keychain.
 - Do not manage workspace membership, rotate tokens, delete requirements, or reassign another agent's task.`;
 }
 
-function writeInstructionPacks(root: string) {
+export function writeInstructionPacks(root: string) {
   ensureManagedBlock(path.join(root, 'AGENTS.md'), 'kite-workspace', workspaceInstruction());
 }
 
@@ -181,15 +187,19 @@ export async function initWorkspace(options: CommandOptions) {
     agents: Object.fromEntries(['cursor', 'claude', 'codex', 'workbuddy', 'trae'].map((provider) => [provider, { provider }])),
   };
   fs.writeFileSync(path.join(cwd, 'kite.workspace.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  setSecret(workspaceAccount(workspaceId), token);
   global.serverUrl = serverUrl;
-  global.workspaceToken = { ...(global.workspaceToken || {}), [workspaceId]: token };
+  if (global.workspaceToken) delete global.workspaceToken[workspaceId];
   writeGlobalConfig(global);
   writeInstructionPacks(cwd);
   ensureGitignore(cwd, docsDir);
   fs.mkdirSync(path.join(cwd, docsDir), { recursive: true });
   console.log(chalk.green(`Workspace ready: ${workspace.name} (${workspaceId})`));
   console.log(chalk.gray(`  manifest: ${path.join(cwd, 'kite.workspace.json')}`));
-  console.log(chalk.gray(`  token:    ${maskToken(token)} (stored in ${getConfigPath()})`));
+  const tokenWhere = process.env.KITE_CREDENTIALS_FALLBACK === '1'
+    ? `${getKiteHome()}/credentials.json`
+    : 'OS keychain, service kitecd';
+  console.log(chalk.gray(`  token:    ${maskToken(token)} (${tokenWhere})`));
   console.log(chalk.gray(`  docs:     ${path.join(cwd, docsDir)}`));
 }
 
@@ -312,8 +322,25 @@ export async function taskCommand(action: string, id: string | undefined, option
     return printJson(row);
   }
   if (action === 'create') {
-    if (!options.requirement || !options.title) {
-      throw new Error('Usage: kite task create --requirement <id> --title <title>');
+    if (!options.title) {
+      throw new Error('Usage: kite task create --title <title> [--requirement <id>]');
+    }
+    if (!options.requirement) {
+      const git = options.noGit
+        ? { repoKey: null, deployPath: null, name: null }
+        : detectGitContext(options.cwd || auth.root);
+      const row = await requestJson(auth.serverUrl, auth.token, `/api/workspaces/${auth.workspaceId}/capture`, {
+        method: 'POST',
+        headers: { 'X-Kite-Agent': auth.agent },
+        body: JSON.stringify({
+          title: options.title,
+          description: options.description,
+          repoKey: git.repoKey,
+          deployPath: git.repoKey ? git.deployPath : undefined,
+          name: git.repoKey ? git.name : undefined,
+        }),
+      });
+      return options.json ? printJson(row) : console.log(chalk.green(`Captured ${row.task.id}${row.unlinked ? ' (unlinked)' : ''}`));
     }
     const row = await requestJson(auth.serverUrl, auth.token, base, {
       method: 'POST',
@@ -613,6 +640,7 @@ export function registerWorkspaceCommands(cli: any) {
     .option('--token <token>', 'Workspace token')
     .option('--agent <provider>', 'Agent provider')
     .option('--requirement <id>', 'Requirement id')
+    .option('--no-git', 'Capture the task without linking a git project')
     .option('--title <title>', 'Task title')
     .option('--description <text>', 'Task description')
     .option('--status <status>', 'Task status')

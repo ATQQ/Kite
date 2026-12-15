@@ -72,6 +72,8 @@ export interface Task {
   requirementId: string
   requirementTitle?: string
   requirementPriority?: string
+  projectIds?: string[]
+  unlinked?: boolean
   title: string
   description?: string | null
   status: TaskStatus

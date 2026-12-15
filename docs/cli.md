@@ -759,7 +759,33 @@ kite doc revisions doc_xxxxxxxx --agent cursor --json
 
 ### 16.3 多 Agent 接入
 
-所有 Provider 共用同一个 Workspace Token。指令统一写入 `AGENTS.md` 的受控区块，内容只调用 CLI，不写密钥：
+所有 Provider 共用同一个 Workspace Token。Token 存在本机系统密钥环（macOS Keychain、Windows Credential Manager），不写入仓库，也不写入 Agent 的 MCP 配置。
+
+```bash
+kite auth set --workspace ws_xxxxxxxx --token wst_xxxxxxxx
+kite connect --agent cursor
+kite connect --agent claude --scope global
+kite connect --agent cursor --skill project
+kite connect --agent claude --skill global
+```
+
+`kite connect` 会把 stdio MCP（`kite mcp`）写进对应 Agent 的配置。`--skill project` 更新项目 `AGENTS.md` 的受控手册；`--skill global` 把同一份手册装到该 Agent 的全局技能目录。
+
+Agent 优先调用 MCP：`task_create`、`task_inbox`、`task_claim`、`task_update`、`task_release`、`project_resolve`、`workspace_board`。没有 MCP 时仍可使用下面的 CLI。
+
+`kite task create --title "..."` 不传 `--requirement` 时会按当前目录的 git remote 对齐项目；没有 git 时任务记为无关联。`--no-git` 可强制无关联。
+
+### 16.4 项目基本信息
+
+```bash
+kite project list
+kite project show proj_xxxxxxxx
+kite project update proj_xxxxxxxx --name "Demo" --description "..." --deploy-path /var/www/demo
+```
+
+需要先 `kite auth set --token <ADMIN_TOKEN>`。修改会写入操作日志，包含 Token 前缀和来源 IP。
+
+指令统一写入 `AGENTS.md` 的受控区块，内容不写密钥：
 
 * Codex / Cursor / Trae / Gemini CLI / GitHub Copilot 等：原生支持或可导入 `AGENTS.md`
 * Claude Code：需要 v2.1.277 及以上，且工作目录及其上层不存在 `CLAUDE.md` 时才会读取 `AGENTS.md`

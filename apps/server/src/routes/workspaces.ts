@@ -5,6 +5,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { db } from '../db/index.js';
 import { workspaceStore } from '../db/workspace-store.js';
 import { extractBearerToken, verifyAdminToken } from '../lib/auth.js';
+import { writeAudit } from '../lib/audit.js';
+import { alignProject } from '../lib/project-align.js';
+import { normalizeRepoKey } from '../lib/repo-key.js';
 import {
   deriveAgentState,
   deriveRequirementStatus,
@@ -203,17 +206,22 @@ async function boardSnapshot(workspaceId: string) {
     decoratedRequirements.push(await requirementWithStatus(requirement));
   }
   const agentStates = decorateAgents(agents, tasks);
+  const projectsByRequirement = new Map(decoratedRequirements.map((requirement) => [requirement.id, requirement.projectIds || []]));
+  const scopedTasks = tasks.map((task) => {
+    const projectIds = projectsByRequirement.get(task.requirementId) || [];
+    return { ...task, projectIds, unlinked: projectIds.length === 0 };
+  });
   return {
     generatedAt: new Date().toISOString(),
     workspaceId,
     agents: agentStates,
-    tasks,
+    tasks: scopedTasks,
     requirements: decoratedRequirements,
-    unassigned: tasks.filter((task) => !task.assignedProvider && task.status === 'todo'),
+    unassigned: scopedTasks.filter((task) => !task.assignedProvider && task.status === 'todo'),
     counts: {
       requirements: decoratedRequirements.length,
-      tasks: tasks.length,
-      unassigned: tasks.filter((task) => !task.assignedProvider && task.status === 'todo').length,
+      tasks: scopedTasks.length,
+      unassigned: scopedTasks.filter((task) => !task.assignedProvider && task.status === 'todo').length,
       documents: (await workspaceStore.documents.list(workspaceId)).length,
       projects: (await workspaceStore.projects.listByWorkspace(workspaceId)).length,
     },
@@ -221,6 +229,30 @@ async function boardSnapshot(workspaceId: string) {
 }
 
 export const workspaceRoutes = new Elysia()
+  .onAfterHandle(async ({ request, set, response, headers }) => {
+    if (request.method === 'GET' || request.method === 'HEAD' || request.method === 'OPTIONS') return;
+    const url = new URL(request.url);
+    if (!url.pathname.startsWith('/api/workspaces')) return;
+    const status = typeof set.status === 'number' ? set.status : 200;
+    const denied = status === 401 || status === 403;
+    const admin = verifyAdminToken(headers as any);
+    const agent = (headers as any)['x-kite-agent'] || (headers as any)['X-Kite-Agent'];
+    const parts = url.pathname.split('/').filter(Boolean);
+    const workspaceId = parts[0] === 'api' && parts[1] === 'workspaces' ? parts[2] : null;
+    const actionName = parts.slice(3).join('.') || 'item';
+    const errorMessage = status >= 400 && response && typeof response === 'object' && response && 'error' in (response as any)
+      ? String((response as any).error)
+      : null;
+    await writeAudit({ headers: headers as any }, {
+      action: denied ? 'auth.denied' : `workspace.${request.method.toLowerCase()}.${actionName}`,
+      status: status >= 400 ? 'failed' : 'success',
+      actor: admin ? 'admin' : `workspace:${normalizeAgentProvider(agent)}`,
+      targetType: 'workspace',
+      targetId: workspaceId,
+      summary: `${request.method} ${url.pathname}`,
+      errorMessage,
+    });
+  })
   .get('/api/workspaces', async ({ headers, set, query }) => {
     if (!verifyAdminToken(headers)) { set.status = 401; return { error: 'Unauthorized' }; }
     const includeArchived = query.includeArchived === 'true';
@@ -384,6 +416,109 @@ export const workspaceRoutes = new Elysia()
     return { success: true, link };
   }, {
     body: t.Object({ role: t.Optional(t.String()), sortOrder: t.Optional(t.Number()) }),
+  })
+  .post('/api/workspaces/:id/projects/resolve', async ({ headers, params, body, set }) => {
+    const ctx = await contextOrError(headers, params.id);
+    if (!ctx) { set.status = 401; return { error: 'Unauthorized' }; }
+    const repoKey = normalizeRepoKey(body.repoKey);
+    if (!repoKey) { set.status = 400; return { error: '无法识别 git remote' }; }
+    try {
+      const aligned = await alignProject({
+        repoKey,
+        name: normalizeText(body.name, 80),
+        deployPath: normalizeText(body.deployPath, 1000),
+      });
+      await workspaceStore.projects.link(params.id, aligned.project.id, body.role || 'custom', 0);
+      return {
+        success: true,
+        created: aligned.created,
+        repoKey: aligned.repoKey,
+        project: aligned.project,
+        linked: true,
+      };
+    } catch (error: any) {
+      set.status = error.status || 500;
+      return { error: error.message || '项目对齐失败' };
+    }
+  }, {
+    body: t.Object({
+      repoKey: t.String(),
+      name: t.Optional(t.String()),
+      deployPath: t.Optional(t.String()),
+      role: t.Optional(t.String()),
+    }),
+  })
+  .post('/api/workspaces/:id/capture', async ({ headers, params, body, set }) => {
+    const ctx = await contextOrError(headers, params.id);
+    if (!ctx) { set.status = 401; return { error: 'Unauthorized' }; }
+    const title = normalizeText(body.title, 200);
+    if (!title) { set.status = 400; return { error: 'Task 标题不能为空' }; }
+    const repoKey = body.repoKey ? normalizeRepoKey(body.repoKey) : null;
+    if (body.repoKey && !repoKey) { set.status = 400; return { error: '无法识别 git remote' }; }
+    let projectId: string | null = null;
+    let createdProject = false;
+    if (repoKey) {
+      const aligned = await alignProject({
+        repoKey,
+        name: normalizeText(body.name, 80),
+        deployPath: normalizeText(body.deployPath, 1000),
+      });
+      projectId = aligned.project.id;
+      createdProject = aligned.created;
+      await workspaceStore.projects.link(params.id, aligned.project.id, 'custom', 0);
+    }
+    const inboxTitle = repoKey ? `Inbox: ${repoKey}` : 'Inbox';
+    let requirement = await workspaceStore.requirements.findOpenByTitle(params.id, inboxTitle);
+    if (!requirement) {
+      requirement = await workspaceStore.requirements.create({
+        workspaceId: params.id,
+        title: inboxTitle,
+        description: repoKey ? `Tasks aligned to ${repoKey}` : 'Tasks without a linked git project',
+        createdByType: ctx.actor.type === 'agent' ? 'agent' : 'human',
+        createdById: ctx.actor.id,
+      });
+    }
+    if (projectId && requirement) {
+      const current = asRows(await workspaceStore.requirements.listProjects(String(requirement.id))).map((row) => String(row.projectId));
+      if (!current.includes(projectId)) {
+        await workspaceStore.requirements.setProjects(String(requirement.id), [...current, projectId]);
+      }
+    }
+    const task = await workspaceStore.tasks.create({
+      workspaceId: params.id,
+      requirementId: String(requirement!.id),
+      title,
+      description: normalizeText(body.description),
+      status: 'todo',
+    });
+    await workspaceStore.tasks.addActivity({
+      workspaceId: params.id,
+      taskId: task.id,
+      actorType: ctx.actor.type,
+      actorId: ctx.actor.id,
+      provider: ctx.actor.provider,
+      kind: 'created',
+      statusTo: 'todo',
+      summary: repoKey ? `Captured and linked to ${repoKey}` : 'Captured without a git project',
+    });
+    broadcast(params.id, 'task.created', { taskId: task.id });
+    return {
+      success: true,
+      unlinked: !projectId,
+      createdProject,
+      repoKey,
+      projectId,
+      requirement: await requirementWithStatus(requirement),
+      task: await taskWithActivities(task),
+    };
+  }, {
+    body: t.Object({
+      title: t.String(),
+      description: t.Optional(t.String()),
+      repoKey: t.Optional(t.Union([t.String(), t.Null()])),
+      name: t.Optional(t.String()),
+      deployPath: t.Optional(t.String()),
+    }),
   })
   .delete('/api/workspaces/:id/projects/:projectId', async ({ headers, params, set }) => {
     const ctx = await contextOrError(headers, params.id);

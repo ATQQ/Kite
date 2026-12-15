@@ -184,13 +184,14 @@
 <!-- kite-workspace:start -->
 ## Kite Workspace Agent Workflow
 
-When this repository is part of a Kite Workspace, use the Kite CLI as the source of truth for requirements, tasks and documents.
+When this repository is part of a Kite Workspace, use Kite MCP tools first. CLI commands are the fallback.
 
-- Start work with `kite task inbox --agent <cursor|claude|codex|workbuddy|trae> --json`.
-- Claim only an assigned task or an unassigned task in the inbox with `kite task claim <taskId> --agent <cursor|claude|codex|workbuddy|trae>`.
-- Report meaningful progress with `kite task update <taskId> --agent <cursor|claude|codex|workbuddy|trae> --status <status> --summary "<what changed>"`.
-- Put durable process knowledge in `kite doc push <file> --agent <cursor|claude|codex|workbuddy|trae> --title "<title>" --kind <spec|design|handoff|report|note>` and link it to the active requirement or task.
-- Before editing an existing document, run `kite doc pull <docId> --agent <cursor|claude|codex|workbuddy|trae>`; never overwrite a revision conflict.
-- Do not write tokens into repository files. Tokens live in `~/.kite/config.json`.
+- Record an idea with MCP `task_create`. A git origin aligns the task to that repository; without git the task stays unlinked.
+- Take work with MCP `task_inbox` and `task_claim`.
+- Report progress with MCP `task_update`, and return a task with `task_release`.
+- CLI fallback: `kite task inbox --agent <cursor|claude|codex|workbuddy|trae> --json`, `kite task claim <taskId> --agent <cursor|claude|codex|workbuddy|trae>`, `kite task update <taskId> --agent <cursor|claude|codex|workbuddy|trae> --status <status> --summary "<what changed>"`.
+- Put durable notes in `kite doc push <file> --agent <cursor|claude|codex|workbuddy|trae> --title "<title>" --kind <spec|design|handoff|report|note>`.
+- Before editing an existing document, run `kite doc pull <docId> --agent <cursor|claude|codex|workbuddy|trae>`.
+- Do not write tokens into repository files. Tokens stay in the OS keychain.
 - Do not manage workspace membership, rotate tokens, delete requirements, or reassign another agent's task.
 <!-- kite-workspace:end -->

@@ -602,6 +602,8 @@ export const useProjectStore = defineStore('project', () => {
     action?: string
     targetId?: string
     targetType?: string
+    tokenPrefix?: string
+    actorIp?: string
     from?: number
     to?: number
     limit?: number

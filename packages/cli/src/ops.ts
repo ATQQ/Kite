@@ -9,6 +9,7 @@ import {
   envTokenKey,
   listProjectEnvs,
 } from './home.js';
+import { getSecret, projectAccount } from './credentials.js';
 
 export interface OpsAuth {
   serverUrl: string;
@@ -44,7 +45,7 @@ export function resolveOpsAuth(opts: ResolveAuthOptions = {}): OpsAuth {
   }
 
   if (opts.requireAdmin) {
-    const adminTok = process.env.KITE_TOKEN || globalCfg.token;
+    const adminTok = process.env.KITE_TOKEN || getSecret('admin');
     if (!adminTok) {
       throw new Error(
         'Admin token required. Run `kite config:set token <admin> --global` or pass --token.',
@@ -66,12 +67,13 @@ export function resolveOpsAuth(opts: ResolveAuthOptions = {}): OpsAuth {
 
   if (resolved?.config?.projectId) {
     const key = envTokenKey(resolved.config.projectId, resolved.env);
-    const projTok = globalCfg.projectToken?.[key];
+    const projTok = getSecret(projectAccount(key));
     if (projTok) return { serverUrl, token: projTok, source: `project token (${key})` };
   }
 
-  if (globalCfg.token) {
-    return { serverUrl, token: globalCfg.token, source: 'global admin token' };
+  const adminToken = getSecret('admin');
+  if (adminToken) {
+    return { serverUrl, token: adminToken, source: 'global admin token' };
   }
 
   throw new Error(

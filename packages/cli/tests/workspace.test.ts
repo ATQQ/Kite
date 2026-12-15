@@ -12,6 +12,7 @@ import {
   taskCommand,
 } from '../src/workspace.js';
 import { maskToken, readGlobalConfig } from '../src/home.js';
+import { getSecret } from '../src/credentials.js';
 
 const originalHome = process.env.KITE_HOME;
 const tempHome = await fsp.mkdtemp(path.join(os.tmpdir(), 'kite-cli-workspace-home-'));
@@ -20,6 +21,7 @@ const nested = path.join(repoRoot, 'packages', 'api');
 await fsp.mkdir(nested, { recursive: true });
 
 process.env.KITE_HOME = tempHome;
+process.env.KITE_CREDENTIALS_FALLBACK = '1';
 delete process.env.KITE_WORKSPACE_ID;
 delete process.env.KITE_WORKSPACE_TOKEN;
 delete process.env.KITE_AGENT;
@@ -155,6 +157,7 @@ afterAll(async () => {
   await fsp.rm(repoRoot, { recursive: true, force: true });
   if (originalHome === undefined) delete process.env.KITE_HOME;
   else process.env.KITE_HOME = originalHome;
+  delete process.env.KITE_CREDENTIALS_FALLBACK;
 });
 
 describe('workspace CLI', () => {
@@ -173,7 +176,9 @@ describe('workspace CLI', () => {
     const manifestPath = path.join(repoRoot, 'kite.workspace.json');
     const manifestText = fs.readFileSync(manifestPath, 'utf-8');
     expect(manifestText).not.toContain('wst_cli_secret');
-    expect(readGlobalConfig().workspaceToken?.ws_cli).toBe('wst_cli_secret');
+    expect(readGlobalConfig().workspaceToken?.ws_cli).toBeUndefined();
+    expect(getSecret('workspace:ws_cli')).toBe('wst_cli_secret');
+    expect(fs.readFileSync(path.join(tempHome, 'config.json'), 'utf-8')).not.toContain('wst_cli_secret');
     expect(manifestText).toContain('.kite/workspace');
 
     const agentsText = fs.readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf-8');

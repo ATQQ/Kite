@@ -338,6 +338,12 @@ export const workspaceStore = {
     async findById(requirementId: string) {
       return one(`SELECT * FROM requirements WHERE id = ? LIMIT 1`, [requirementId]);
     },
+    async findOpenByTitle(workspaceId: string, title: string) {
+      return one(
+        `SELECT * FROM requirements WHERE workspace_id = ? AND title = ? AND archived_at IS NULL LIMIT 1`,
+        [workspaceId, title],
+      );
+    },
     async taskStatuses(requirementId: string) {
       return query(
         `SELECT status FROM tasks WHERE requirement_id = ? AND archived_at IS NULL`,

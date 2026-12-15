@@ -752,6 +752,10 @@ X-Kite-Agent: cursor
 | `PUT` | `/api/workspaces/:id/projects` | 仅管理员：批量关联项目，体为 `{ links: [{ projectId, role }] }` |
 | `PUT` | `/api/workspaces/:id/projects/:projectId` | 关联项目并设置 `frontend/backend/docs/demo/custom` 角色 |
 | `DELETE` | `/api/workspaces/:id/projects/:projectId` | 解除项目关联 |
+| `POST` | `/api/workspaces/:id/projects/resolve` | 按规范化 git remote（`repoKey`）查找或创建项目并关联到 Workspace。已存在时不覆盖 `deployPath` |
+| `POST` | `/api/workspaces/:id/capture` | 记录任务。有 `repoKey` 时对齐项目并挂到 `Inbox: <repoKey>`；没有则挂到无项目的 `Inbox` |
+
+Workspace 写操作会写入 `audit_logs`，包含 `actor`、`actorIp` 与 `tokenPrefix`。`GET /api/audit-logs` 支持 `tokenPrefix` 与 `actorIp` 筛选。
 
 `GET /api/workspaces/:id/token` 只接受管理员 Token，返回 `{ token, prefix, createdAt, lastUsedAt }`；老版本创建、未保存明文的 Token 返回 `token: null`，需重新轮换。该接口刻意独立于 `GET /api/workspaces/:id`，避免持有 Workspace Token 的 Agent 读到明文。
 
