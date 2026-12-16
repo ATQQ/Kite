@@ -143,6 +143,25 @@ export const workspaceStore = {
       );
       return result.rowsAffected > 0;
     },
+    async listProjectIdsByWorkspaces(workspaceIds: string[]) {
+      const map = new Map<string, string[]>();
+      if (workspaceIds.length === 0) return map;
+      const placeholders = workspaceIds.map(() => '?').join(', ');
+      const rows = await query(
+        `SELECT workspace_id AS workspaceId, project_id AS projectId
+         FROM workspace_projects
+         WHERE workspace_id IN (${placeholders})
+         ORDER BY sort_order ASC, project_id ASC`,
+        workspaceIds,
+      );
+      for (const row of rows) {
+        const workspaceId = String(row.workspaceId);
+        const list = map.get(workspaceId) || [];
+        list.push(String(row.projectId));
+        map.set(workspaceId, list);
+      }
+      return map;
+    },
     async listProjectIds(workspaceId: string) {
       const rows = await query(
         `SELECT project_id AS projectId FROM workspace_projects WHERE workspace_id = ?`,

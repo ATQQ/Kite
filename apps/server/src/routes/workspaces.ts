@@ -258,12 +258,14 @@ export const workspaceRoutes = new Elysia()
     const includeArchived = query.includeArchived === 'true';
     const rows = asRows<any>(await workspaceStore.workspaces.list(includeArchived));
     const ids = rows.map((row) => String(row.id));
-    const [inputs, agentsByWorkspace] = await Promise.all([
+    const [inputs, agentsByWorkspace, projectIdsByWorkspace] = await Promise.all([
       workspaceStore.agents.stateInputs(ids),
       workspaceStore.agents.listByWorkspaces(ids),
+      workspaceStore.projects.listProjectIdsByWorkspaces(ids),
     ]);
     return rows.map((row) => ({
       ...row,
+      projectIds: projectIdsByWorkspace.get(String(row.id)) || [],
       agentStates: aggregateAgentStates(inputs.get(String(row.id)) || []),
       agents: previewAgents(agentsByWorkspace.get(String(row.id)) || [], inputs.get(String(row.id)) || []),
     }));

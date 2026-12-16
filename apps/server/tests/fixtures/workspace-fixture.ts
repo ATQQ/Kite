@@ -166,6 +166,14 @@ assert.deepEqual(
   (await json(seededDetail)).projects.map((row: any) => [row.projectId, row.role]).sort(),
   [['proj_legacy_ws', 'frontend'], ['proj_legacy_ws2', 'backend']].sort(),
 );
+const listedWorkspaces = await api('/api/workspaces');
+assert.equal(listedWorkspaces.status, 200);
+const listedRows = await json(listedWorkspaces);
+assert.equal(listedRows.every((row: any) => Array.isArray(row.projectIds)), true);
+assert.deepEqual(
+  listedRows.find((row: any) => row.name === 'Seeded Workspace')?.projectIds,
+  ['proj_legacy_ws', 'proj_legacy_ws2'],
+);
 
 const createdWithUnknownProject = await api('/api/workspaces', {
   method: 'POST',

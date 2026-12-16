@@ -3,73 +3,71 @@ import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useProjectStore } from '../store/project'
-import type { Category, Tag as TagType, Project, ProjectSavedView, ProjectViewConfig } from '../store/project'
-import { Plus, MoreVertical, Server, Clock, ScrollText, FolderPlus, Trash2, RefreshCw, XCircle, AlertTriangle, Pencil, FolderOpen, LayoutGrid, List as ListIcon, Tag, FolderTree, ChevronRight, Tags as TagsIcon, X as XIcon, Activity, CheckSquare, Square, MinusSquare, History, ShieldCheck, ShieldOff, Search, SlidersHorizontal, Pin, Bookmark, BookmarkPlus, ArrowUpDown } from 'lucide-vue-next'
+import type { Category, Tag as TagType, Project } from '../store/project'
+import { useWorkspaceStore } from '../store/workspace'
+import { Plus, MoreVertical, Server, Clock, ScrollText, FolderPlus, Trash2, RefreshCw, XCircle, AlertTriangle, Pencil, FolderOpen, LayoutGrid, List as ListIcon, Tag, FolderTree, ChevronRight, Tags as TagsIcon, X as XIcon, Activity, CheckSquare, Square, MinusSquare, History, ShieldCheck, ShieldOff, Search, Pin } from 'lucide-vue-next'
 import { useToast } from '../composables/useToast'
 import FolderPickerDialog from '../components/FolderPickerDialog.vue'
 import ProjectTagsEditor from '../components/ProjectTagsEditor.vue'
 import BulkActionBar from '../components/BulkActionBar.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
+import MultiSelectFilter from '../components/MultiSelectFilter.vue'
+import type { MultiSelectOption } from '../components/MultiSelectFilter.vue'
 import { useBulkSelection } from '../composables/useBulkSelection'
 import { CHIP_COLOR_PALETTE, chipClass as tagChipClass, pickFreeColor as pickFreeChipColor } from '../utils/color-chip'
 import { apiUrl } from '../lib/base'
 import { saveProjectListReturnContext, readProjectListReturnContext, clearProjectListReturnContext } from '../utils/project-list-return'
 
 const projectStore = useProjectStore()
+const workspaceStore = useWorkspaceStore()
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
 const { t } = useI18n()
 
-type QuickView = 'all' | 'pinned' | 'recent' | 'undeployed' | 'abnormal'
-type GroupBy = 'none' | 'category' | 'env'
 type SortBy = 'updated' | 'created' | 'name' | 'lastDeploy'
 type LayoutMode = 'card' | 'list'
 
-const QUICK_VIEWS: QuickView[] = ['all', 'pinned', 'recent', 'undeployed', 'abnormal']
 const SORT_VALUES: SortBy[] = ['updated', 'created', 'name', 'lastDeploy']
-const GROUP_VALUES: GroupBy[] = ['none', 'category', 'env']
 const LAYOUT_VALUES: LayoutMode[] = ['card', 'list']
+const UNLINKED_SCOPE = 'unlinked'
+const DEFAULT_FILTER = 'default'
 
 const GROUP_COLLAPSED_KEY = 'kite:projectList:collapsedGroups'
 const DEFAULT_GROUP_SUFFIX = '__default__'
-const PINNED_GROUP_KEY = '__pinned__'
-
 function pickQueryString(value: unknown, allowed: string[], fallback: string): string {
   return typeof value === 'string' && allowed.includes(value) ? value : fallback
+}
+
+function parseCsvQuery(value: unknown): string[] {
+  if (typeof value !== 'string' || !value.trim()) return []
+  return value.split(',').map((item) => item.trim()).filter(Boolean)
 }
 
 function readQuerySnapshot() {
   const q = route.query
   return {
     q: typeof q.q === 'string' ? q.q : '',
-    quickView: pickQueryString(q.view, QUICK_VIEWS, 'all') as QuickView,
-    category: typeof q.category === 'string' && q.category ? q.category : 'all',
-    env: typeof q.env === 'string' && q.env ? q.env : 'all',
-    tags: typeof q.tags === 'string' ? q.tags.split(',').map((s) => s.trim()).filter(Boolean) : [],
+    workspace: typeof q.workspace === 'string' ? q.workspace : '',
+    categories: parseCsvQuery(q.category),
+    envs: parseCsvQuery(q.env),
+    tags: parseCsvQuery(q.tags),
     sort: pickQueryString(q.sort, SORT_VALUES, 'updated') as SortBy,
-    group: pickQueryString(q.group, GROUP_VALUES, 'none') as GroupBy,
     layout: pickQueryString(q.layout, LAYOUT_VALUES, 'card') as LayoutMode,
   }
 }
 
 const initialQuery = readQuerySnapshot()
 const searchQuery = ref(initialQuery.q)
-const quickView = ref<QuickView>(initialQuery.quickView)
-const selectedCategoryFilter = ref<string>(initialQuery.category) // 'all' | 'default' | <categoryId>
-const selectedEnvFilter = ref<string>(initialQuery.env) // 'all' | 'default'(no env) | <envName>
+const selectedWorkspace = ref(initialQuery.workspace)
+const selectedCategoryIds = ref<string[]>(initialQuery.categories)
+const selectedEnvFilters = ref<string[]>(initialQuery.envs)
 const selectedTagIds = ref<string[]>(initialQuery.tags)
 const sortBy = ref<SortBy>(initialQuery.sort)
-const groupBy = ref<GroupBy>(initialQuery.group)
 const viewMode = ref<LayoutMode>(initialQuery.layout)
 
 const searchInputEl = ref<HTMLInputElement | null>(null)
-const filtersOpen = ref(false)
-const displayOpen = ref(false)
-const filtersButtonEl = ref<HTMLElement | null>(null)
-const displayButtonEl = ref<HTMLElement | null>(null)
-const filterPanelEl = ref<HTMLElement | null>(null)
-const displayPanelEl = ref<HTMLElement | null>(null)
+const listReady = ref(false)
 let applyingFromRoute = false
 let urlSyncTimer: number | undefined
 
@@ -96,12 +94,11 @@ function buildQuery(): Record<string, string> {
   const query: Record<string, string> = {}
   const term = searchQuery.value.trim()
   if (term) query.q = term
-  if (quickView.value !== 'all') query.view = quickView.value
-  if (selectedCategoryFilter.value !== 'all') query.category = selectedCategoryFilter.value
-  if (selectedEnvFilter.value !== 'all') query.env = selectedEnvFilter.value
+  if (activeWorkspaces.value.length > 0 && selectedWorkspace.value) query.workspace = selectedWorkspace.value
+  if (selectedCategoryIds.value.length > 0) query.category = [...selectedCategoryIds.value].sort().join(',')
+  if (selectedEnvFilters.value.length > 0) query.env = [...selectedEnvFilters.value].sort().join(',')
   if (selectedTagIds.value.length > 0) query.tags = [...selectedTagIds.value].sort().join(',')
   if (sortBy.value !== 'updated') query.sort = sortBy.value
-  if (groupBy.value !== 'none') query.group = groupBy.value
   if (viewMode.value !== 'card') query.layout = viewMode.value
   return query
 }
@@ -130,18 +127,17 @@ function applyQuerySnapshot() {
   const snap = readQuerySnapshot()
   applyingFromRoute = true
   searchQuery.value = snap.q
-  quickView.value = snap.quickView
-  selectedCategoryFilter.value = snap.category
-  selectedEnvFilter.value = snap.env
+  selectedWorkspace.value = snap.workspace
+  selectedCategoryIds.value = snap.categories
+  selectedEnvFilters.value = snap.envs
   selectedTagIds.value = snap.tags
   sortBy.value = snap.sort
-  groupBy.value = snap.group
   viewMode.value = snap.layout
   nextTick(() => { applyingFromRoute = false })
 }
 
 watch(
-  [searchQuery, quickView, selectedCategoryFilter, selectedEnvFilter, selectedTagIds, sortBy, groupBy, viewMode],
+  [searchQuery, selectedWorkspace, selectedCategoryIds, selectedEnvFilters, selectedTagIds, sortBy, viewMode],
   scheduleUrlSync,
 )
 watch(() => route.query, () => {
@@ -180,22 +176,6 @@ function onGlobalKeydown(e: KeyboardEvent) {
       return
     }
     if (target === searchInputEl.value && searchQuery.value) searchQuery.value = ''
-    if (filtersOpen.value) filtersOpen.value = false
-    if (displayOpen.value) displayOpen.value = false
-  }
-}
-
-function containsTarget(target: EventTarget | null, el: HTMLElement | null): boolean {
-  return !!el && target instanceof Node && el.contains(target)
-}
-
-function onDocumentPointerDown(e: MouseEvent) {
-  const target = e.target
-  if (filtersOpen.value && !containsTarget(target, filterPanelEl.value) && !containsTarget(target, filtersButtonEl.value)) {
-    filtersOpen.value = false
-  }
-  if (displayOpen.value && !containsTarget(target, displayPanelEl.value) && !containsTarget(target, displayButtonEl.value)) {
-    displayOpen.value = false
   }
 }
 
@@ -228,19 +208,19 @@ async function restoreListContext() {
 
 onMounted(async () => {
   window.addEventListener('keydown', onGlobalKeydown)
-  window.addEventListener('mousedown', onDocumentPointerDown)
   await Promise.all([
     projectStore.fetchProjects(),
     projectStore.fetchCategories(),
     projectStore.fetchTags(),
-    projectStore.fetchProjectViews(),
+    workspaceStore.fetchWorkspaces(),
   ])
+  listReady.value = true
+  ensureWorkspaceSelection()
   await restoreListContext()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onGlobalKeydown)
-  window.removeEventListener('mousedown', onDocumentPointerDown)
   if (urlSyncTimer) window.clearTimeout(urlSyncTimer)
 })
 
@@ -270,10 +250,55 @@ function timeValue(iso?: string | null): number {
 
 const searchTerms = computed(() => searchQuery.value.trim().toLowerCase().split(/\s+/).filter(Boolean))
 
+const activeWorkspaces = computed(() => workspaceStore.workspaces)
+
+const linkedProjectIds = computed(() => {
+  const ids = new Set<string>()
+  for (const workspace of activeWorkspaces.value) {
+    for (const id of workspace.projectIds || []) ids.add(id)
+  }
+  return ids
+})
+
+const showWorkspaceSwitcher = computed(() => activeWorkspaces.value.length > 0)
+
+const hasUnlinkedProjects = computed(() =>
+  projectStore.projects.some((project) => !linkedProjectIds.value.has(project.id)),
+)
+
+function ensureWorkspaceSelection() {
+  if (!listReady.value) return
+  const workspaces = activeWorkspaces.value
+  if (workspaces.length === 0) {
+    selectedWorkspace.value = ''
+    return
+  }
+  const current = selectedWorkspace.value
+  if (current === UNLINKED_SCOPE) {
+    if (!hasUnlinkedProjects.value) selectedWorkspace.value = workspaces[0].id
+    return
+  }
+  if (workspaces.some((workspace) => workspace.id === current)) return
+  selectedWorkspace.value = workspaces[0].id
+}
+
+watch([activeWorkspaces, hasUnlinkedProjects], ensureWorkspaceSelection)
+
+const scopedProjects = computed<Project[]>(() => {
+  if (!showWorkspaceSwitcher.value) return projectStore.projects
+  if (selectedWorkspace.value === UNLINKED_SCOPE) {
+    return projectStore.projects.filter((project) => !linkedProjectIds.value.has(project.id))
+  }
+  const ids = new Set(
+    activeWorkspaces.value.find((workspace) => workspace.id === selectedWorkspace.value)?.projectIds || [],
+  )
+  return projectStore.projects.filter((project) => ids.has(project.id))
+})
+
 const searchedProjects = computed<Project[]>(() => {
   const terms = searchTerms.value
-  if (terms.length === 0) return projectStore.projects
-  return projectStore.projects.filter((p) => {
+  if (terms.length === 0) return scopedProjects.value
+  return scopedProjects.value.filter((p) => {
     const tagNames = (p.tagIds || []).map((id) => tagMap.value.get(id)?.name || '')
     const haystack = [
       p.name,
@@ -290,55 +315,40 @@ const searchedProjects = computed<Project[]>(() => {
   })
 })
 
-function matchesQuickView(p: Project): boolean {
-  switch (quickView.value) {
-    case 'pinned': return Boolean(p.pinnedAt)
-    case 'recent': return Boolean(p.lastOpenedAt)
-    case 'undeployed': return !p.lastDeployAt
-    case 'abnormal': return p.status === 'failed'
-    default: return true
+function compareProjects(a: Project, b: Project): number {
+  const pin = Number(Boolean(b.pinnedAt)) - Number(Boolean(a.pinnedAt))
+  if (pin) return pin
+  switch (sortBy.value) {
+    case 'name':
+      return a.name.localeCompare(b.name, 'zh-Hans-CN')
+    case 'created':
+      return timeValue(b.createdAt) - timeValue(a.createdAt)
+    case 'lastDeploy':
+      return timeValue(b.lastDeployAt) - timeValue(a.lastDeployAt)
+    default:
+      return timeValue(b.updatedAt) - timeValue(a.updatedAt)
   }
 }
 
 function sortProjects(list: Project[]): Project[] {
-  const arr = [...list]
-  if (quickView.value === 'recent') {
-    arr.sort((a, b) => timeValue(b.lastOpenedAt) - timeValue(a.lastOpenedAt))
-    return arr
-  }
-  switch (sortBy.value) {
-    case 'name':
-      arr.sort((a, b) => a.name.localeCompare(b.name, 'zh-Hans-CN'))
-      break
-    case 'created':
-      arr.sort((a, b) => timeValue(b.createdAt) - timeValue(a.createdAt))
-      break
-    case 'lastDeploy':
-      arr.sort((a, b) => timeValue(b.lastDeployAt) - timeValue(a.lastDeployAt))
-      break
-    default:
-      arr.sort((a, b) => timeValue(b.updatedAt) - timeValue(a.updatedAt))
-  }
-  return arr
+  return [...list].sort(compareProjects)
 }
 
 const filteredProjects = computed<Project[]>(() => {
+  const categories = selectedCategoryIds.value
+  const envs = selectedEnvFilters.value
   const tagIds = selectedTagIds.value
-  const list = searchedProjects.value.filter((p) => {
-    if (!matchesQuickView(p)) return false
-    if (selectedCategoryFilter.value === 'default') {
-      if (p.categoryId) return false
-    } else if (selectedCategoryFilter.value !== 'all') {
-      if (p.categoryId !== selectedCategoryFilter.value) return false
+  const list = searchedProjects.value.filter((project) => {
+    if (categories.length > 0) {
+      const categoryKey = project.categoryId || DEFAULT_FILTER
+      if (!categories.includes(categoryKey)) return false
     }
-    const env = (p.env || '').trim()
-    if (selectedEnvFilter.value === 'default') {
-      if (env) return false
-    } else if (selectedEnvFilter.value !== 'all') {
-      if (env !== selectedEnvFilter.value) return false
+    if (envs.length > 0) {
+      const envKey = (project.env || '').trim() || DEFAULT_FILTER
+      if (!envs.includes(envKey)) return false
     }
     if (tagIds.length > 0) {
-      const projectTagIds = p.tagIds || []
+      const projectTagIds = project.tagIds || []
       for (const id of tagIds) {
         if (!projectTagIds.includes(id)) return false
       }
@@ -348,37 +358,20 @@ const filteredProjects = computed<Project[]>(() => {
   return sortProjects(list)
 })
 
-const pinnedProjects = computed<Project[]>(() =>
-  quickView.value === 'all' ? filteredProjects.value.filter((p) => Boolean(p.pinnedAt)) : [])
-const listProjects = computed<Project[]>(() =>
-  quickView.value === 'all' ? filteredProjects.value.filter((p) => !p.pinnedAt) : filteredProjects.value)
-
-const activeFilterCount = computed(() => {
-  let n = 0
-  if (selectedCategoryFilter.value !== 'all') n++
-  if (selectedEnvFilter.value !== 'all') n++
-  n += selectedTagIds.value.length
-  return n
-})
-const hasActiveFilters = computed(() => activeFilterCount.value > 0)
-
-function clearAllFilters() {
-  selectedCategoryFilter.value = 'all'
-  selectedEnvFilter.value = 'all'
-  selectedTagIds.value = []
-}
-
 function clearSearch() {
   searchQuery.value = ''
 }
 
-const quickViews = computed<Array<{ key: QuickView; label: string; icon: any }>>(() => ([
-  { key: 'all', label: t('project.list.quickAll'), icon: LayoutGrid },
-  { key: 'pinned', label: t('project.list.quickPinned'), icon: Pin },
-  { key: 'recent', label: t('project.list.quickRecent'), icon: Clock },
-  { key: 'undeployed', label: t('project.list.quickUndeployed'), icon: ShieldOff },
-  { key: 'abnormal', label: t('project.list.quickAbnormal'), icon: AlertTriangle },
-]))
+function clearAllFilters() {
+  selectedCategoryIds.value = []
+  selectedEnvFilters.value = []
+  selectedTagIds.value = []
+}
+
+const activeFilterCount = computed(() =>
+  selectedCategoryIds.value.length + selectedEnvFilters.value.length + selectedTagIds.value.length,
+)
+const hasActiveFilters = computed(() => activeFilterCount.value > 0)
 
 const sortOptions = computed<Array<{ key: SortBy; label: string }>>(() => ([
   { key: 'updated', label: t('project.list.sortUpdated') },
@@ -387,105 +380,84 @@ const sortOptions = computed<Array<{ key: SortBy; label: string }>>(() => ([
   { key: 'lastDeploy', label: t('project.list.sortLastDeploy') },
 ]))
 
-const groupOptions = computed<Array<{ key: GroupBy; label: string }>>(() => ([
-  { key: 'none', label: t('project.list.groupByNone') },
-  { key: 'category', label: t('project.list.groupByCategory') },
-  { key: 'env', label: t('project.list.groupByEnv') },
-]))
-
-function currentViewConfig(): ProjectViewConfig {
-  return {
-    quickView: quickView.value,
-    q: searchQuery.value.trim(),
-    category: selectedCategoryFilter.value,
-    env: selectedEnvFilter.value,
-    tags: [...selectedTagIds.value],
-    sort: sortBy.value,
-    group: groupBy.value,
-    layout: viewMode.value,
+const envOptions = computed<string[]>(() => {
+  const set = new Set<string>()
+  for (const project of projectStore.projects) {
+    const env = (project.env || '').trim()
+    if (env) set.add(env)
   }
-}
-
-function applySavedView(view: ProjectSavedView) {
-  const cfg = view.config
-  searchQuery.value = cfg.q || ''
-  quickView.value = QUICK_VIEWS.includes(cfg.quickView) ? cfg.quickView : 'all'
-  selectedCategoryFilter.value = cfg.category || 'all'
-  selectedEnvFilter.value = cfg.env || 'all'
-  selectedTagIds.value = Array.isArray(cfg.tags) ? [...cfg.tags] : []
-  sortBy.value = SORT_VALUES.includes(cfg.sort) ? cfg.sort : 'updated'
-  groupBy.value = GROUP_VALUES.includes(cfg.group) ? cfg.group : 'none'
-  viewMode.value = LAYOUT_VALUES.includes(cfg.layout) ? cfg.layout : 'card'
-  filtersOpen.value = false
-  displayOpen.value = false
-}
-
-const activeViewId = computed<string | null>(() => {
-  const cfg = currentViewConfig()
-  const tagsA = JSON.stringify(cfg.tags)
-  const match = projectStore.projectViews.find((v) => {
-    const c = v.config
-    return (c.quickView || 'all') === cfg.quickView
-      && (c.q || '') === cfg.q
-      && (c.category || 'all') === cfg.category
-      && (c.env || 'all') === cfg.env
-      && (c.sort || 'updated') === cfg.sort
-      && (c.group || 'none') === cfg.group
-      && (c.layout || 'card') === cfg.layout
-      && JSON.stringify(c.tags || []) === tagsA
+  return Array.from(set).sort((a, b) => {
+    const rank = envRank(a) - envRank(b)
+    if (rank) return rank
+    return a.localeCompare(b, 'zh-Hans-CN')
   })
-  return match?.id ?? null
 })
 
-const showViewNameModal = ref(false)
-const viewNameInput = ref('')
-const viewNameMode = ref<'create' | 'rename'>('create')
-const viewNameTargetId = ref<string | null>(null)
-const isSavingViewName = ref(false)
-
-function openCreateView() {
-  viewNameMode.value = 'create'
-  viewNameTargetId.value = null
-  viewNameInput.value = ''
-  showViewNameModal.value = true
-}
-
-function openRenameView(view: ProjectSavedView) {
-  viewNameMode.value = 'rename'
-  viewNameTargetId.value = view.id
-  viewNameInput.value = view.name
-  showViewNameModal.value = true
-}
-
-async function submitViewName() {
-  const name = viewNameInput.value.trim()
-  if (!name || isSavingViewName.value) return
-  isSavingViewName.value = true
-  try {
-    if (viewNameMode.value === 'create') {
-      await projectStore.createProjectView(name, currentViewConfig())
-      toast.success(t('project.list.viewSaveSuccess', { name }))
-    } else if (viewNameTargetId.value) {
-      await projectStore.updateProjectView(viewNameTargetId.value, { name })
-      toast.success(t('project.list.viewRenameSuccess'))
-    }
-    showViewNameModal.value = false
-  } catch (e: any) {
-    toast.error(t('project.list.viewSaveFailed'), e?.data?.error || e?.message || t('project.list.retryHint'))
-  } finally {
-    isSavingViewName.value = false
+const projectCountByEnv = computed(() => {
+  const m: Record<string, number> = { default: 0 }
+  for (const env of envOptions.value) m[env] = 0
+  for (const project of projectStore.projects) {
+    const env = (project.env || '').trim()
+    if (!env) m.default++
+    else m[env] = (m[env] || 0) + 1
   }
-}
+  return m
+})
 
-async function deleteSavedView(view: ProjectSavedView) {
-  if (!window.confirm(t('project.list.viewDeleteConfirm', { name: view.name }))) return
-  try {
-    await projectStore.deleteProjectView(view.id)
-    toast.success(t('project.list.viewDeleteSuccess'))
-  } catch (e: any) {
-    toast.error(t('project.list.viewDeleteFailed'), e?.message || t('project.list.retryHint'))
+const categoryFilterOptions = computed<MultiSelectOption[]>(() => {
+  const options: MultiSelectOption[] = [
+    {
+      value: DEFAULT_FILTER,
+      label: t('project.list.filterDefault'),
+      count: projectCountByCategory.value.default,
+    },
+  ]
+  for (const category of projectStore.categories) {
+    options.push({
+      value: category.id,
+      label: category.name,
+      count: projectCountByCategory.value[category.id] || 0,
+    })
   }
-}
+  return options
+})
+
+const envFilterOptions = computed<MultiSelectOption[]>(() => {
+  const options: MultiSelectOption[] = []
+  if (projectCountByEnv.value.default > 0) {
+    options.push({
+      value: DEFAULT_FILTER,
+      label: t('project.list.unsetEnv'),
+      count: projectCountByEnv.value.default,
+    })
+  }
+  for (const env of envOptions.value) {
+    options.push({
+      value: env,
+      label: env,
+      count: projectCountByEnv.value[env] || 0,
+      mono: true,
+    })
+  }
+  return options
+})
+
+const tagFilterOptions = computed<MultiSelectOption[]>(() =>
+  projectStore.tags.map((tag) => ({
+    value: tag.id,
+    label: tag.name,
+    count: tag.projectCount ?? undefined,
+  })),
+)
+
+watch([() => projectStore.categories, () => projectStore.tags, envOptions], () => {
+  const validCategories = new Set([DEFAULT_FILTER, ...projectStore.categories.map((item) => item.id)])
+  selectedCategoryIds.value = selectedCategoryIds.value.filter((id) => validCategories.has(id))
+  const validEnvs = new Set([DEFAULT_FILTER, ...envOptions.value])
+  selectedEnvFilters.value = selectedEnvFilters.value.filter((id) => validEnvs.has(id))
+  const validTags = new Set(projectStore.tags.map((tag) => tag.id))
+  selectedTagIds.value = selectedTagIds.value.filter((id) => validTags.has(id))
+})
 
 const pinningIds = ref<Set<string>>(new Set())
 
@@ -512,48 +484,6 @@ const projectCountByCategory = computed(() => {
     else m[p.categoryId]++
   }
   return m
-})
-
-const envOptions = computed<string[]>(() => {
-  const set = new Set<string>()
-  for (const p of projectStore.projects) {
-    const env = (p.env || '').trim()
-    if (env) set.add(env)
-  }
-  return Array.from(set).sort((a, b) => a.localeCompare(b))
-})
-
-const projectCountByEnv = computed(() => {
-  const m: Record<string, number> = { all: projectStore.projects.length, default: 0 }
-  for (const env of envOptions.value) m[env] = 0
-  for (const p of projectStore.projects) {
-    const env = (p.env || '').trim()
-    if (!env) m.default++
-    else m[env] = (m[env] || 0) + 1
-  }
-  return m
-})
-
-watch([envOptions, projectCountByEnv], () => {
-  const v = selectedEnvFilter.value
-  if (v === 'all') return
-  if (v === 'default') {
-    if (projectCountByEnv.value.default === 0) selectedEnvFilter.value = 'all'
-    return
-  }
-  if (!envOptions.value.includes(v)) selectedEnvFilter.value = 'all'
-})
-
-watch([() => projectStore.categories, () => projectStore.tags], () => {
-  const cat = selectedCategoryFilter.value
-  if (cat !== 'all' && cat !== 'default' && !projectStore.categories.some((c) => c.id === cat)) {
-    selectedCategoryFilter.value = 'all'
-  }
-  if (selectedTagIds.value.length > 0) {
-    const valid = new Set(projectStore.tags.map((tg) => tg.id))
-    const next = selectedTagIds.value.filter((id) => valid.has(id))
-    if (next.length !== selectedTagIds.value.length) selectedTagIds.value = next
-  }
 })
 
 const categoryColorClass: Record<string, string> = {
@@ -597,101 +527,58 @@ type ProjectGroup = {
   projects: typeof projectStore.projects
 }
 
-const baseGroupedProjects = computed<ProjectGroup[]>(() => {
-  const list = listProjects.value
-  if (groupBy.value === 'none') {
-    return [{
-      key: 'all',
-      label: '',
-      color: null,
-      isDefault: false,
-      count: list.length,
-      projects: list,
-    }]
-  }
+const ENV_RANK: Record<string, number> = {
+  prod: 0,
+  production: 0,
+  staging: 1,
+  stage: 1,
+  test: 2,
+  testing: 2,
+}
 
-  if (groupBy.value === 'category') {
-    const buckets = new Map<string, typeof projectStore.projects>()
-    const defaultBucket: typeof projectStore.projects = []
-    for (const c of projectStore.categories) buckets.set(c.id, [])
-    for (const p of list) {
-      const cid = p.categoryId || ''
-      if (cid && buckets.has(cid)) buckets.get(cid)!.push(p)
-      else defaultBucket.push(p)
-    }
-    const result: ProjectGroup[] = []
-    for (const c of projectStore.categories) {
-      const arr = buckets.get(c.id) || []
-      if (arr.length === 0) continue
-      result.push({
-        key: `cat:${c.id}`,
-        label: c.name,
-        color: c.color ?? null,
-        isDefault: false,
-        count: arr.length,
-        projects: arr,
-      })
-    }
-    if (defaultBucket.length > 0) {
-      result.push({
-        key: `cat:${DEFAULT_GROUP_SUFFIX}`,
-        label: t('project.list.groupDefaultCategory'),
-        color: null,
-        isDefault: true,
-        count: defaultBucket.length,
-        projects: defaultBucket,
-      })
-    }
-    return result
-  }
+function envRank(env: string): number {
+  return ENV_RANK[env.trim().toLowerCase()] ?? 50
+}
 
-  // env
-  const buckets = new Map<string, typeof projectStore.projects>()
-  const defaultBucket: typeof projectStore.projects = []
-  for (const env of envOptions.value) buckets.set(env, [])
-  for (const p of list) {
-    const env = (p.env || '').trim()
-    if (env && buckets.has(env)) buckets.get(env)!.push(p)
-    else defaultBucket.push(p)
+const groupedProjects = computed<ProjectGroup[]>(() => {
+  const buckets = new Map<string, Project[]>()
+  const empty: Project[] = []
+  for (const project of filteredProjects.value) {
+    const env = (project.env || '').trim()
+    if (!env) {
+      empty.push(project)
+      continue
+    }
+    const list = buckets.get(env) || []
+    list.push(project)
+    buckets.set(env, list)
   }
-  const result: ProjectGroup[] = []
-  for (const env of envOptions.value) {
-    const arr = buckets.get(env) || []
-    if (arr.length === 0) continue
-    result.push({
+  const names = Array.from(buckets.keys()).sort((a, b) => {
+    const rank = envRank(a) - envRank(b)
+    if (rank) return rank
+    return a.localeCompare(b, 'zh-Hans-CN')
+  })
+  const groups: ProjectGroup[] = names.map((env) => {
+    const projects = sortProjects(buckets.get(env) || [])
+    return {
       key: `env:${env}`,
       label: env,
       color: null,
       isDefault: false,
-      count: arr.length,
-      projects: arr,
-    })
-  }
-  if (defaultBucket.length > 0) {
-    result.push({
+      count: projects.length,
+      projects,
+    }
+  })
+  if (empty.length > 0) {
+    const projects = sortProjects(empty)
+    groups.push({
       key: `env:${DEFAULT_GROUP_SUFFIX}`,
-      label: t('project.list.groupDefaultEnv'),
+      label: t('project.list.unsetEnv'),
       color: null,
       isDefault: true,
-      count: defaultBucket.length,
-      projects: defaultBucket,
+      count: projects.length,
+      projects,
     })
-  }
-  return result
-})
-
-const groupedProjects = computed<ProjectGroup[]>(() => {
-  const groups = baseGroupedProjects.value
-  if (pinnedProjects.value.length > 0) {
-    return [{
-      key: PINNED_GROUP_KEY,
-      label: t('project.list.pinnedSection'),
-      color: null,
-      isDefault: false,
-      pinned: true,
-      count: pinnedProjects.value.length,
-      projects: pinnedProjects.value,
-    }, ...groups]
   }
   return groups
 })
@@ -708,15 +595,8 @@ function toggleGroupCollapsed(key: string) {
 }
 
 function groupHeaderChipClass(g: ProjectGroup): string {
-  if (g.pinned) return 'bg-primary/10 text-primary border-primary/40'
-  if (groupBy.value === 'category') {
-    return categoryChipClass(g.color)
-  }
-  if (groupBy.value === 'env') {
-    if (g.isDefault) return 'bg-base text-textMuted border-border'
-    return envChipClass(g.label)
-  }
-  return 'bg-base text-textMuted border-border'
+  if (g.isDefault) return 'bg-base text-textMuted border-border'
+  return envChipClass(g.label)
 }
 
 function formatRelativeTime(iso?: string | null): string {
@@ -963,10 +843,8 @@ function onFolderPicked(paths: string[]) {
       destPath: p,
       env: '',
       description: '',
-      categoryId: selectedCategoryFilter.value && selectedCategoryFilter.value !== 'all' && selectedCategoryFilter.value !== 'default'
-        ? selectedCategoryFilter.value
-        : '',
-      tagIds: selectedTagIds.value.length > 0 ? [...selectedTagIds.value] : [],
+      categoryId: '',
+      tagIds: [],
       status: 'pending' as BatchStatus,
     }
   })
@@ -1161,13 +1039,6 @@ function pickFreeColor(excludeId?: string | null): string {
   return ALL_COLORS[projectStore.categories.length % ALL_COLORS.length]
 }
 
-function openCategoryModal() {
-  showCategoryModal.value = true
-  newCategoryName.value = ''
-  editingCategoryId.value = null
-  projectStore.fetchCategories()
-}
-
 async function submitCreateCategory() {
   const name = newCategoryName.value.trim()
   if (!name) return
@@ -1227,7 +1098,6 @@ async function deleteCategoryAction(c: Category) {
     const res = await projectStore.deleteCategory(c.id)
     if (res.ok) {
       toast.success(t('project.list.categoryDeleteSuccess'), res.detachedProjects ? t('project.list.categoryDetached', { n: res.detachedProjects }) : undefined)
-      if (selectedCategoryFilter.value === c.id) selectedCategoryFilter.value = 'all'
     } else {
       toast.error(t('project.list.deleteFailed'), res.error || t('project.list.retryHint'))
     }
@@ -1237,16 +1107,6 @@ async function deleteCategoryAction(c: Category) {
 }
 
 // ---------- Tag helpers ----------
-function toggleTagFilter(id: string) {
-  const idx = selectedTagIds.value.indexOf(id)
-  if (idx === -1) selectedTagIds.value = [...selectedTagIds.value, id]
-  else selectedTagIds.value = selectedTagIds.value.filter((x) => x !== id)
-}
-
-function clearTagFilters() {
-  selectedTagIds.value = []
-}
-
 // 卡片 / 行内直接编辑标签：本地乐观更新 + 调用 store 持久化
 async function persistProjectTags(projectId: string, next: string[]) {
   const target = projectStore.projects.find((p) => p.id === projectId)
@@ -1272,13 +1132,6 @@ const editingTagId = ref<string | null>(null)
 const editTagName = ref('')
 const isSavingTag = ref(false)
 const deletingTagId = ref<string | null>(null)
-
-function openTagModal() {
-  showTagModal.value = true
-  newTagName.value = ''
-  editingTagId.value = null
-  projectStore.fetchTags()
-}
 
 async function submitCreateTag() {
   const name = newTagName.value.trim()
@@ -1345,7 +1198,6 @@ async function deleteTagAction(tag: TagType) {
     const res = await projectStore.deleteTag(tag.id)
     if (res.ok) {
       toast.success(t('project.list.tagDeleteSuccess'), res.detachedProjects ? t('project.list.tagDetached', { n: res.detachedProjects }) : undefined)
-      selectedTagIds.value = selectedTagIds.value.filter((x) => x !== tag.id)
     } else {
       toast.error(t('project.list.deleteFailed'), res.error || t('project.list.retryHint'))
     }
@@ -1643,22 +1495,6 @@ async function confirmBulkFillRecent() {
       </div>
       <div class="flex items-center flex-wrap gap-2">
         <button
-          @click="openCategoryModal"
-          class="flex items-center px-3 py-2 border border-border hover:border-primary/50 text-textMain rounded-md transition-all font-medium text-sm"
-          :title="t('project.list.manageCategoriesBtn')"
-        >
-          <FolderTree class="w-4 h-4 mr-2" />
-          <span class="hidden sm:inline">{{ t('project.list.manageCategoriesBtn') }}</span>
-        </button>
-        <button
-          @click="openTagModal"
-          class="flex items-center px-3 py-2 border border-border hover:border-primary/50 text-textMain rounded-md transition-all font-medium text-sm"
-          :title="t('project.list.manageTagsBtn')"
-        >
-          <TagsIcon class="w-4 h-4 mr-2" />
-          <span class="hidden sm:inline">{{ t('project.list.manageTagsBtn') }}</span>
-        </button>
-        <button
           @click="openFolderPicker"
           class="flex items-center px-4 py-2 bg-primary hover:bg-primary/90 text-white rounded-md shadow-[0_0_15px_rgba(59,130,246,0.3)] transition-all font-medium text-sm"
         >
@@ -1704,74 +1540,89 @@ async function confirmBulkFillRecent() {
                 <XIcon class="w-3.5 h-3.5" />
               </button>
             </div>
-            <button
-              ref="filtersButtonEl"
-              type="button"
-              @click="filtersOpen = !filtersOpen"
-              :aria-expanded="filtersOpen"
-              class="shrink-0 flex items-center gap-1.5 px-3 py-2 text-sm rounded-md border transition-colors"
-              :class="hasActiveFilters || filtersOpen ? 'border-primary/50 text-primary bg-primary/10' : 'border-border text-textMuted hover:text-textMain'"
+            <MultiSelectFilter
+              v-model="selectedCategoryIds"
+              :options="categoryFilterOptions"
+              :label="t('project.list.filterCategoryLabel')"
+              :empty-label="t('project.list.filterAll')"
+              :clear-label="t('project.list.filterClearTags')"
+              :aria-label="t('project.list.filterCategoryLabel')"
+            />
+            <MultiSelectFilter
+              v-model="selectedEnvFilters"
+              :options="envFilterOptions"
+              :label="t('project.list.filterEnvLabel')"
+              :empty-label="t('project.list.filterAll')"
+              :clear-label="t('project.list.filterClearTags')"
+              :aria-label="t('project.list.filterEnvLabel')"
+            />
+            <MultiSelectFilter
+              v-model="selectedTagIds"
+              :options="tagFilterOptions"
+              :label="t('project.list.filterTagsLabel')"
+              :empty-label="t('project.list.filterAll')"
+              :clear-label="t('project.list.filterClearTags')"
+              :aria-label="t('project.list.filterTagsLabel')"
+            />
+            <label class="sr-only" for="kite-project-sort">{{ t('project.list.sortByLabel') }}</label>
+            <select
+              id="kite-project-sort"
+              v-model="sortBy"
+              class="shrink-0 bg-panel border border-border rounded-md px-2.5 py-2 text-sm text-textMain focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/50"
             >
-              <SlidersHorizontal class="w-4 h-4" />
-              <span class="hidden sm:inline">{{ t('project.list.filters') }}</span>
-              <span v-if="activeFilterCount" class="inline-flex items-center justify-center min-w-[1rem] h-4 px-1 rounded-full bg-primary text-white text-[10px]">{{ activeFilterCount }}</span>
-            </button>
-            <button
-              ref="displayButtonEl"
-              type="button"
-              @click="displayOpen = !displayOpen"
-              :aria-expanded="displayOpen"
-              class="shrink-0 flex items-center gap-1.5 px-3 py-2 text-sm rounded-md border transition-colors"
-              :class="displayOpen ? 'border-primary/50 text-primary' : 'border-border text-textMuted hover:text-textMain'"
-            >
-              <ArrowUpDown class="w-4 h-4" />
-              <span class="hidden sm:inline">{{ t('project.list.display') }}</span>
-            </button>
-          </div>
-
-          <!-- Quick views + saved views -->
-          <div class="mt-2.5 flex flex-wrap items-center gap-2">
-            <button
-              v-for="qv in quickViews"
-              :key="qv.key"
-              type="button"
-              @click="quickView = qv.key"
-              :aria-pressed="quickView === qv.key"
-              class="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border transition-colors"
-              :class="quickView === qv.key ? 'bg-primary/15 text-primary border-primary/40' : 'bg-panel text-textMuted border-border hover:text-textMain'"
-            >
-              <component :is="qv.icon" class="w-3.5 h-3.5" />
-              {{ qv.label }}
-            </button>
-            <div v-if="projectStore.projectViews.length > 0" class="shrink-0 w-px h-4 bg-border mx-1"></div>
-            <div
-              v-for="v in projectStore.projectViews"
-              :key="v.id"
-              class="shrink-0 group/view inline-flex items-center rounded-full border transition-colors"
-              :class="activeViewId === v.id ? 'border-primary/40 bg-primary/10 text-primary' : 'border-border bg-panel text-textMuted hover:text-textMain'"
-            >
-              <button type="button" class="inline-flex items-center gap-1.5 pl-3 pr-1 py-1.5 text-xs" @click="applySavedView(v)" :title="t('project.list.viewApply')">
-                <Bookmark class="w-3.5 h-3.5" />
-                {{ v.name }}
+              <option v-for="opt in sortOptions" :key="opt.key" :value="opt.key">{{ opt.label }}</option>
+            </select>
+            <div class="shrink-0 flex items-center border border-border rounded-md overflow-hidden">
+              <button
+                type="button"
+                @click="viewMode = 'card'"
+                :aria-pressed="viewMode === 'card'"
+                class="flex items-center px-2.5 py-2 text-xs transition-colors"
+                :class="viewMode === 'card' ? 'bg-primary/15 text-primary' : 'text-textMuted hover:text-textMain'"
+                :title="t('project.list.cardView')"
+              >
+                <LayoutGrid class="w-4 h-4" />
               </button>
-              <button type="button" class="p-1 text-textMuted hover:text-textMain transition-opacity" @click.stop="openRenameView(v)" :title="t('project.list.viewRename')" :aria-label="t('project.list.viewRename')">
-                <Pencil class="w-3 h-3" />
-              </button>
-              <button type="button" class="p-1 pr-2 text-textMuted hover:text-danger transition-opacity" @click.stop="deleteSavedView(v)" :title="t('project.list.viewDelete')" :aria-label="t('project.list.viewDelete')">
-                <Trash2 class="w-3 h-3" />
+              <button
+                type="button"
+                @click="viewMode = 'list'"
+                :aria-pressed="viewMode === 'list'"
+                class="flex items-center px-2.5 py-2 text-xs transition-colors border-l border-border"
+                :class="viewMode === 'list' ? 'bg-primary/15 text-primary' : 'text-textMuted hover:text-textMain'"
+                :title="t('project.list.listView')"
+              >
+                <ListIcon class="w-4 h-4" />
               </button>
             </div>
+          </div>
+
+          <div v-if="showWorkspaceSwitcher" class="mt-2.5 flex flex-wrap items-center gap-2" role="tablist" :aria-label="t('project.list.workspaceSwitcher')">
             <button
+              v-for="workspace in activeWorkspaces"
+              :key="workspace.id"
               type="button"
-              @click="openCreateView"
-              class="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border border-dashed border-border text-textMuted hover:text-primary hover:border-primary/50 transition-colors"
+              role="tab"
+              @click="selectedWorkspace = workspace.id"
+              :aria-selected="selectedWorkspace === workspace.id"
+              class="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border transition-colors"
+              :class="selectedWorkspace === workspace.id ? 'bg-primary/15 text-primary border-primary/40' : 'bg-panel text-textMuted border-border hover:text-textMain'"
             >
-              <BookmarkPlus class="w-3.5 h-3.5" />
-              {{ t('project.list.viewSave') }}
+              {{ workspace.name }}
+              <span class="text-[10px] opacity-75">{{ (workspace.projectIds || []).length }}</span>
+            </button>
+            <button
+              v-if="hasUnlinkedProjects"
+              type="button"
+              role="tab"
+              @click="selectedWorkspace = 'unlinked'"
+              :aria-selected="selectedWorkspace === 'unlinked'"
+              class="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border transition-colors"
+              :class="selectedWorkspace === 'unlinked' ? 'bg-primary/15 text-primary border-primary/40' : 'bg-panel text-textMuted border-border hover:text-textMain'"
+            >
+              {{ t('project.list.unlinkedWorkspace') }}
             </button>
           </div>
 
-          <!-- Result summary + active conditions -->
           <div class="mt-2 flex items-center flex-wrap gap-x-3 gap-y-1 text-xs text-textMuted">
             <span class="sr-only" aria-live="polite">{{ t('project.list.matchCount', { n: filteredProjects.length }) }}</span>
             <span aria-hidden="true">{{ t('project.list.matchCount', { n: filteredProjects.length }) }}</span>
@@ -1785,223 +1636,18 @@ async function confirmBulkFillRecent() {
               <button type="button" @click="clearSearch" class="text-primary hover:underline">{{ t('project.list.searchClear') }}</button>
             </template>
           </div>
-
-          <!-- Filter panel (bottom drawer on mobile, dropdown on desktop) -->
-          <div
-            ref="filterPanelEl"
-            v-if="filtersOpen"
-            data-filter-panel
-            role="dialog"
-            :aria-label="t('project.list.filters')"
-            class="absolute left-0 right-0 top-full mt-2 z-50 bg-panel border border-border rounded-xl shadow-2xl p-4 space-y-4 max-h-[70vh] overflow-y-auto sm:left-auto sm:right-0 sm:w-[420px] max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:top-auto max-sm:mt-0 max-sm:max-h-[80vh] max-sm:rounded-b-none"
-          >
-            <div class="flex items-center justify-between">
-              <h3 class="text-sm font-semibold text-textMain flex items-center gap-1.5">
-                <SlidersHorizontal class="w-4 h-4" />
-                {{ t('project.list.filters') }}
-              </h3>
-              <button type="button" @click="filtersOpen = false" class="p-1 text-textMuted hover:text-textMain" :aria-label="t('common.close')">
-                <XIcon class="w-4 h-4" />
-              </button>
-            </div>
-
-            <div>
-              <div class="flex items-center justify-between mb-2">
-                <span class="text-xs font-medium text-textMuted">{{ t('project.list.filterCategoryLabel') }}</span>
-                <button v-if="selectedCategoryFilter !== 'all'" type="button" @click="selectedCategoryFilter = 'all'" class="text-[11px] text-primary hover:underline">{{ t('project.list.filterAll') }}</button>
-              </div>
-              <div class="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  @click="selectedCategoryFilter = 'all'"
-                  :aria-pressed="selectedCategoryFilter === 'all'"
-                  class="flex items-center px-3 py-1.5 rounded-full text-xs border transition-colors"
-                  :class="selectedCategoryFilter === 'all' ? 'bg-primary/15 text-primary border-primary/40' : 'bg-base text-textMuted border-border hover:text-textMain'"
-                >
-                  {{ t('project.list.filterAll') }}
-                  <span class="ml-1.5 text-[10px] opacity-75">{{ projectCountByCategory.all }}</span>
-                </button>
-                <button
-                  type="button"
-                  @click="selectedCategoryFilter = 'default'"
-                  :aria-pressed="selectedCategoryFilter === 'default'"
-                  class="flex items-center px-3 py-1.5 rounded-full text-xs border transition-colors"
-                  :class="selectedCategoryFilter === 'default' ? 'bg-primary/15 text-primary border-primary/40' : 'bg-base text-textMuted border-border hover:text-textMain'"
-                >
-                  {{ t('project.list.filterDefault') }}
-                  <span class="ml-1.5 text-[10px] opacity-75">{{ projectCountByCategory.default }}</span>
-                </button>
-                <button
-                  v-for="c in projectStore.categories"
-                  :key="c.id"
-                  type="button"
-                  @click="selectedCategoryFilter = c.id"
-                  :aria-pressed="selectedCategoryFilter === c.id"
-                  class="flex items-center px-3 py-1.5 rounded-full text-xs border transition-colors"
-                  :class="selectedCategoryFilter === c.id ? 'bg-primary/15 text-primary border-primary/40' : `${categoryChipClass(c.color)} hover:opacity-90`"
-                >
-                  <Tag class="w-3 h-3 mr-1.5" />
-                  {{ c.name }}
-                  <span class="ml-1.5 text-[10px] opacity-75">{{ projectCountByCategory[c.id] || 0 }}</span>
-                </button>
-              </div>
-            </div>
-
-            <div v-if="envOptions.length > 0">
-              <div class="flex items-center justify-between mb-2">
-                <span class="text-xs font-medium text-textMuted">{{ t('project.list.filterEnvLabel') }}</span>
-                <button v-if="selectedEnvFilter !== 'all'" type="button" @click="selectedEnvFilter = 'all'" class="text-[11px] text-primary hover:underline">{{ t('project.list.filterAll') }}</button>
-              </div>
-              <div class="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  @click="selectedEnvFilter = 'all'"
-                  :aria-pressed="selectedEnvFilter === 'all'"
-                  class="flex items-center px-3 py-1.5 rounded-full text-xs border transition-colors"
-                  :class="selectedEnvFilter === 'all' ? 'bg-primary/15 text-primary border-primary/40' : 'bg-base text-textMuted border-border hover:text-textMain'"
-                >
-                  {{ t('project.list.filterAll') }}
-                  <span class="ml-1.5 text-[10px] opacity-75">{{ projectCountByEnv.all }}</span>
-                </button>
-                <button
-                  v-if="projectCountByEnv.default > 0"
-                  type="button"
-                  @click="selectedEnvFilter = 'default'"
-                  :aria-pressed="selectedEnvFilter === 'default'"
-                  class="flex items-center px-3 py-1.5 rounded-full text-xs border transition-colors"
-                  :class="selectedEnvFilter === 'default' ? 'bg-primary/15 text-primary border-primary/40' : 'bg-base text-textMuted border-border hover:text-textMain'"
-                  :title="t('project.list.filterEnvUnspecifiedTitle')"
-                >
-                  {{ t('project.list.filterEnvUnspecified') }}
-                  <span class="ml-1.5 text-[10px] opacity-75">{{ projectCountByEnv.default }}</span>
-                </button>
-                <button
-                  v-for="env in envOptions"
-                  :key="env"
-                  type="button"
-                  @click="selectedEnvFilter = env"
-                  :aria-pressed="selectedEnvFilter === env"
-                  class="flex items-center px-3 py-1.5 rounded-full text-xs border transition-colors font-mono"
-                  :class="selectedEnvFilter === env ? 'bg-primary/15 text-primary border-primary/40' : `${envChipClass(env)} hover:opacity-90`"
-                >
-                  {{ env }}
-                  <span class="ml-1.5 text-[10px] opacity-75 font-sans">{{ projectCountByEnv[env] || 0 }}</span>
-                </button>
-              </div>
-            </div>
-
-            <div v-if="projectStore.tags.length > 0">
-              <div class="flex items-center justify-between mb-2">
-                <span class="text-xs font-medium text-textMuted">{{ t('project.list.filterTagsLabel') }}</span>
-                <button v-if="selectedTagIds.length > 0" type="button" @click="clearTagFilters" class="text-[11px] text-primary hover:underline">{{ t('project.list.filterClearTags') }}</button>
-              </div>
-              <div class="flex flex-wrap gap-1.5">
-                <button
-                  v-for="tg in projectStore.tags"
-                  :key="tg.id"
-                  type="button"
-                  @click="toggleTagFilter(tg.id)"
-                  :aria-pressed="selectedTagIds.includes(tg.id)"
-                  class="flex items-center px-3 py-1.5 rounded-full text-xs border transition-colors"
-                  :class="selectedTagIds.includes(tg.id) ? `${tagChipClass(tg.color)} ring-1 ring-primary/40` : 'bg-base text-textMuted border-border hover:text-textMain hover:border-textMuted/40'"
-                  :title="selectedTagIds.includes(tg.id) ? t('project.list.filterTagRemoveTitle') : t('project.list.filterTagAddTitle')"
-                >
-                  <Tag class="w-3 h-3 mr-1.5" />
-                  {{ tg.name }}
-                  <span v-if="tg.projectCount != null" class="ml-1.5 text-[10px] opacity-75">{{ tg.projectCount }}</span>
-                </button>
-              </div>
-            </div>
-
-            <div class="flex items-center justify-between gap-2 pt-3 border-t border-border">
-              <button
-                type="button"
-                @click="clearAllFilters"
-                :disabled="!hasActiveFilters"
-                class="text-xs text-primary hover:underline disabled:opacity-40 disabled:no-underline"
-              >
-                {{ t('project.list.clearFiltersAll') }}
-              </button>
-            </div>
-          </div>
-
-          <!-- Display panel (sort / group / layout) -->
-          <div
-            ref="displayPanelEl"
-            v-if="displayOpen"
-            role="dialog"
-            :aria-label="t('project.list.display')"
-            class="absolute left-0 right-0 top-full mt-2 z-50 bg-panel border border-border rounded-xl shadow-2xl p-4 space-y-4 sm:left-auto sm:right-0 sm:w-72 max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:top-auto max-sm:mt-0 max-sm:rounded-b-none"
-          >
-            <div>
-              <label class="block text-xs font-medium text-textMuted mb-1.5" for="kite-project-sort">{{ t('project.list.sortByLabel') }}</label>
-              <select
-                v-if="quickView !== 'recent'"
-                id="kite-project-sort"
-                v-model="sortBy"
-                class="w-full bg-base border border-border rounded-md px-2.5 py-2 text-sm text-textMain focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/50"
-              >
-                <option v-for="opt in sortOptions" :key="opt.key" :value="opt.key">{{ opt.label }}</option>
-              </select>
-              <p v-else class="text-xs text-textMuted">{{ t('project.list.sortRecentHint') }}</p>
-            </div>
-            <div>
-              <label class="block text-xs font-medium text-textMuted mb-1.5" for="kite-project-group">{{ t('project.list.groupByLabel') }}</label>
-              <select
-                id="kite-project-group"
-                v-model="groupBy"
-                class="w-full bg-base border border-border rounded-md px-2.5 py-2 text-sm text-textMain focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/50"
-              >
-                <option v-for="opt in groupOptions" :key="opt.key" :value="opt.key">{{ opt.label }}</option>
-              </select>
-            </div>
-            <div>
-              <span class="block text-xs font-medium text-textMuted mb-1.5">{{ t('project.list.layoutLabel') }}</span>
-              <div class="flex items-center border border-border rounded-md overflow-hidden w-fit">
-                <button
-                  type="button"
-                  @click="viewMode = 'card'"
-                  :aria-pressed="viewMode === 'card'"
-                  class="flex items-center px-3 py-1.5 text-xs transition-colors"
-                  :class="viewMode === 'card' ? 'bg-primary/15 text-primary' : 'text-textMuted hover:text-textMain'"
-                >
-                  <LayoutGrid class="w-3.5 h-3.5 mr-1.5" />
-                  {{ t('project.list.cardView') }}
-                </button>
-                <button
-                  type="button"
-                  @click="viewMode = 'list'"
-                  :aria-pressed="viewMode === 'list'"
-                  class="flex items-center px-3 py-1.5 text-xs transition-colors border-l border-border"
-                  :class="viewMode === 'list' ? 'bg-primary/15 text-primary' : 'text-textMuted hover:text-textMain'"
-                >
-                  <ListIcon class="w-3.5 h-3.5 mr-1.5" />
-                  {{ t('project.list.listView') }}
-                </button>
-              </div>
-            </div>
-          </div>
         </div>
       </div>
     </div>
 
-    <Teleport to="body">
-      <div
-        v-if="filtersOpen || displayOpen"
-        class="fixed inset-0 z-20 bg-black/50 sm:bg-transparent"
-        @click="filtersOpen = false; displayOpen = false"
-      ></div>
-    </Teleport>
-
     <!-- Card view -->
-    <div v-if="viewMode === 'card'" class="space-y-6">
+    <div v-if="listReady && viewMode === 'card'" class="space-y-6">
       <div v-if="filteredProjects.length === 0" class="text-center py-16 text-textMuted text-sm">
-        {{ t('project.list.emptyUnderCategory') }}
+        {{ t('project.list.emptyScope') }}
       </div>
       <template v-else>
         <section v-for="g in groupedProjects" :key="g.key">
           <button
-            v-if="groupBy !== 'none' || g.pinned"
             type="button"
             class="flex items-center w-full mb-3 py-2 px-1 text-left group/gh transition-colors"
             @click.stop="toggleGroupCollapsed(g.key)"
@@ -2014,16 +1660,14 @@ async function confirmBulkFillRecent() {
               class="inline-flex items-center px-2 py-0.5 rounded text-[11px] border font-medium"
               :class="groupHeaderChipClass(g)"
             >
-              <Pin v-if="g.pinned" class="w-3 h-3 mr-1 fill-current" />
-              <FolderTree v-else-if="groupBy === 'category'" class="w-3 h-3 mr-1" />
-              <Activity v-else class="w-3 h-3 mr-1" />
+              <Activity class="w-3 h-3 mr-1" />
               {{ g.label }}
             </span>
             <span class="ml-2 text-xs text-textMuted">{{ t('project.list.groupCount', { n: g.count }) }}</span>
             <span class="ml-3 h-px flex-1 bg-border/50"></span>
           </button>
           <div
-            v-if="groupBy === 'none' || !isGroupCollapsed(g.key)"
+            v-if="!isGroupCollapsed(g.key)"
             class="grid gap-4 sm:gap-6"
             style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));"
           >
@@ -2139,7 +1783,7 @@ async function confirmBulkFillRecent() {
     </div>
 
     <!-- List view -->
-    <div v-else class="bg-panel border border-border rounded-xl overflow-hidden">
+    <div v-else-if="listReady" class="bg-panel border border-border rounded-xl overflow-hidden">
       <div class="overflow-x-auto">
       <table class="w-full text-sm min-w-[720px]">
         <thead class="text-xs text-textMuted bg-base/40">
@@ -2167,11 +1811,11 @@ async function confirmBulkFillRecent() {
         </thead>
         <tbody v-if="filteredProjects.length === 0">
           <tr>
-            <td colspan="8" class="px-4 py-12 text-center text-textMuted text-sm">{{ t('project.list.emptyUnderCategory') }}</td>
+            <td colspan="8" class="px-4 py-12 text-center text-textMuted text-sm">{{ t('project.list.emptyScope') }}</td>
           </tr>
         </tbody>
         <template v-for="g in groupedProjects" :key="g.key">
-          <tbody v-if="filteredProjects.length > 0 && (groupBy !== 'none' || g.pinned)">
+          <tbody v-if="filteredProjects.length > 0">
             <tr class="bg-base/40 border-t border-border">
               <td colspan="8" class="px-3 py-2">
                 <button
@@ -2187,9 +1831,7 @@ async function confirmBulkFillRecent() {
                     class="inline-flex items-center px-2 py-0.5 rounded text-[11px] border font-medium"
                     :class="groupHeaderChipClass(g)"
                   >
-                    <Pin v-if="g.pinned" class="w-3 h-3 mr-1 fill-current" />
-                    <FolderTree v-else-if="groupBy === 'category'" class="w-3 h-3 mr-1" />
-                    <Activity v-else class="w-3 h-3 mr-1" />
+                    <Activity class="w-3 h-3 mr-1" />
                     {{ g.label }}
                   </span>
                   <span class="ml-2 text-xs text-textMuted">{{ t('project.list.groupCount', { n: g.count }) }}</span>
@@ -2197,7 +1839,7 @@ async function confirmBulkFillRecent() {
               </td>
             </tr>
           </tbody>
-          <tbody v-if="filteredProjects.length > 0 && (groupBy === 'none' || !isGroupCollapsed(g.key))">
+          <tbody v-if="filteredProjects.length > 0 && !isGroupCollapsed(g.key)">
             <tr
               v-for="project in g.projects"
               :key="project.id"
@@ -3237,47 +2879,6 @@ async function confirmBulkFillRecent() {
         </p>
       </div>
     </ConfirmDialog>
-
-    <!-- Saved view name modal -->
-    <div
-      v-if="showViewNameModal"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
-      @click.self="showViewNameModal = false"
-    >
-      <div class="bg-panel border border-border rounded-xl w-full max-w-md p-6 shadow-2xl">
-        <h2 class="text-lg font-semibold text-textMain mb-4">
-          {{ viewNameMode === 'create' ? t('project.list.viewSaveTitle') : t('project.list.viewRenameTitle') }}
-        </h2>
-        <label class="block text-sm font-medium text-textMuted mb-1.5">{{ t('project.list.viewNameLabel') }}</label>
-        <input
-          v-model="viewNameInput"
-          type="text"
-          maxlength="50"
-          :disabled="isSavingViewName"
-          class="w-full bg-base border border-border rounded-md px-3 py-2 text-textMain focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/50 transition-all text-sm disabled:opacity-60"
-          :placeholder="t('project.list.viewNamePlaceholder')"
-          @keydown.enter.prevent="submitViewName"
-        />
-        <p class="text-xs text-textMuted mt-2">{{ t('project.list.viewNameHint') }}</p>
-        <div class="mt-6 flex justify-end space-x-3">
-          <button
-            type="button"
-            @click="showViewNameModal = false"
-            :disabled="isSavingViewName"
-            class="px-4 py-2 text-sm font-medium text-textMuted hover:text-textMain dark:hover:bg-white/5 hover:bg-black/5 rounded-md transition-colors disabled:opacity-50"
-          >{{ t('common.cancel') }}</button>
-          <button
-            type="button"
-            @click="submitViewName"
-            :disabled="isSavingViewName || !viewNameInput.trim()"
-            class="px-4 py-2 text-sm font-medium bg-primary text-white rounded-md hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center"
-          >
-            <RefreshCw v-if="isSavingViewName" class="w-4 h-4 mr-2 animate-spin" />
-            {{ t('common.confirm') }}
-          </button>
-        </div>
-      </div>
-    </div>
   </div>
 </template>
 

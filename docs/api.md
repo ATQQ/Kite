@@ -759,12 +759,13 @@ Workspace 写操作会写入 `audit_logs`，包含 `actor`、`actorIp` 与 `toke
 
 `GET /api/workspaces/:id/token` 只接受管理员 Token，返回 `{ token, prefix, createdAt, lastUsedAt }`；老版本创建、未保存明文的 Token 返回 `token: null`，需重新轮换。该接口刻意独立于 `GET /api/workspaces/:id`，避免持有 Workspace Token 的 Agent 读到明文。
 
-`GET /api/workspaces` 每条记录除聚合计数（`agentStates`）外，还内联返回该 Workspace 下每个 Agent 的精简状态，供工作空间首页 3D 总览直接渲染，无需再按 Workspace 逐个请求：
+`GET /api/workspaces` 每条记录除聚合计数（`agentStates`）外，还内联返回 `projectIds` 和该 Workspace 下每个 Agent 的精简状态，供项目列表与工作空间首页直接使用，无需再按 Workspace 逐个请求：
 
 ```json
 {
   "id": "ws_xxx",
   "name": "Kite 自迭代验证",
+  "projectIds": ["proj_a"],
   "agentStates": { "working": 1, "blocked": 0, "stalled": 0, "idle": 5 },
   "agents": [
     { "id": "agent_xxx", "provider": "codex", "displayName": "codex", "state": "working" }
