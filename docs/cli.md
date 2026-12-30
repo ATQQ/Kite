@@ -768,9 +768,11 @@ kite doc revisions doc_xxxxxxxx --agent cursor --json
 
 `kite doc push` 对已拉取文档会根据 `doc_xxx-title.md` 文件名自动识别文档 ID；也可以显式传 `--doc <id>`。文档版本冲突会返回退出码 `1` 并打印 `409` 错误，不会静默覆盖。
 
-### 16.3 多 Agent 接入
+### 16.3 多 Agent 接入（内置 MCP）
 
-用户把首页或工作空间详情页的 prompt 发给 Agent。Agent 运行 `kite prompt`，接入时运行 `kite prompt connect`。说明见 [Agent 接入](/guide/agent)。
+`kite mcp` 已直接内置在 `@kitecd/cli` 中，安装 CLI 即可使用，无需单独安装或发布额外的 MCP 包。
+
+用户把首页或工作空间详情页的 prompt 发给 Agent 即可完成接入；Agent 运行 `kite prompt`（或 `kite prompt connect`）获取完整步骤。完整流程与 8 个 MCP 工具清单见 [Agent 接入](/guide/agent)。
 
 ### 16.4 项目基本信息
 

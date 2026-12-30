@@ -4,25 +4,29 @@
 
 ### Feature
 
-- 工作空间任务可用 MCP 对齐：当前目录有 git remote 时关联已有项目或新建项目，没有 git remote 时任务记为无关联。Agent 可用 `task_create`、`task_inbox`、`task_claim`、`task_update`、`task_release`、`project_resolve`、`workspace_board`
+- 工作空间任务可用内置 MCP（`kite mcp`，直接随 `@kitecd/cli` 打包，无需单独安装）对齐：当前目录有 git remote 时关联已有项目或新建项目，没有 git remote 时任务记为无关联。Agent 可用 `task_inbox`、`task_show`、`task_create`、`task_claim`、`task_update`、`task_release`、`project_resolve`、`workspace_board`
 - 对齐时自动新建的项目，部署路径使用 `default_deploy_path/<projectId>`（默认 `.deployments/<projectId>`），不使用调用方的本机目录；已有项目的部署路径不会被对齐请求改掉
 - 项目列表按工作空间分组，未归入工作空间的项目单独列出；分类、环境、标签改为多选筛选
-- 项目列表恢复快捷视图和保存视图；分类、环境和标签筛选在未选中时分别显示名称
+- 项目列表恢复快捷视图和保存视图；分类、环境和标签筛选在未选中时分别显示名称，并补充空态复位、旧视图字段兜底与窄屏自适应
 
 ### Bugfix
 
-- `kite push`、`kite doctor`、`kite verify` 从系统密钥环读取 Token
+- `kite push`、`kite doctor`、`kite verify` 从系统密钥环读取 Token，并改进 Admin Token 校验失败（401）及服务不可达时的排查提示
+- `kite mcp` stdio 传输自动匹配换行分隔 JSON（MCP 2024-11-05 规范）与 `Content-Length` 帧头，并支持 `ping` 心跳
+- 修复 `kite` 全局配置写回在 Node ESM 环境下的循环依赖加载问题
+- 修复保存视图清空多选分类/环境后旧单值字段残留的问题
 
 ### Security
 
 - 全局 Token 只存系统密钥环。`kite init --token-store global`、`kite config:set`、`kite auth set`、`kite workspace init`、`kite import` 不再把 Token 写入 `~/.kite/config.json`；只有 `--token-store local` 写入当前项目 `.env.local`。旧配置文件里的 Token 会迁到密钥环并从文件删除
-- macOS 将 Kite 密钥保存在登录钥匙串的一项中，读写走系统自带的 security。更换 Node 版本或升级 CLI 依赖后，不再按程序重复授权
+- macOS 将 Kite 密钥保存在登录钥匙串的单项 `kitecd` 中，读写走系统自带的 `/usr/bin/security`，并补充并发文件锁、超时/锁定错误区分、UTF-8 十六进制解码与不可静默读取旧项的降级迁移；更换 Node 版本或升级 CLI 依赖后，不再按程序重复授权
 - Workspace Token 调用项目对齐接口时，返回结果不再包含项目部署 Token
 
 ### Docs
 
+- 文档首页突出一段口语化、低门槛的 Agent prompt 与一键复制体验；工作空间详情页同步升级 Agent 接入卡片，复制时自动携带服务地址、工作空间与 Token（界面展示脱敏）
+- 完善「Agent 接入」文档页与 `kite prompt` 命令体系，明确 MCP 已内置于 `@kitecd/cli`，补全安装/启动/部署/工作空间接入/日常协作流程及完整 8 个 MCP 工具说明
 - 更新 CLI、API 与 README：补充 MCP 工具、密钥环存储、项目对齐接口与项目列表筛选说明
-- 文档首页给出一段 prompt。用户复制后发给 Agent；Agent 安装 CLI 后运行 `kite prompt`，安装、部署和接入步骤由该命令打印。工作空间详情页只复制工作空间、服务地址和 Token
 
 ## v1.10.0 (2026/10/14)
 
