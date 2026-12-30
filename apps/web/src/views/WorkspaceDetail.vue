@@ -10,6 +10,7 @@ import {
   ArrowLeft,
   Bot,
   Boxes,
+  Check,
   ChevronDown,
   ChevronUp,
   ClipboardList,
@@ -474,12 +475,32 @@ const maskedInitCommand = computed(() =>
   `kite workspace init --workspace ${workspaceId.value} --server ${serverBaseUrl.value} --token ${tokenInfo.value?.token ? 'wst_••••••••' : '<WORKSPACE_TOKEN>'}`,
 )
 
+const copiedPrompt = ref(false)
+const copiedInit = ref(false)
+let copiedPromptTimer: number | undefined
+let copiedInitTimer: number | undefined
+
+async function copyTextSafe(text: string) {
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    const textarea = document.createElement('textarea')
+    textarea.value = text
+    textarea.style.position = 'fixed'
+    textarea.style.opacity = '0'
+    document.body.appendChild(textarea)
+    textarea.select()
+    document.execCommand('copy')
+    document.body.removeChild(textarea)
+  }
+}
+
 function buildAgentPrompt(token: string) {
   const id = workspaceId.value
   const server = serverBaseUrl.value
   if (locale.value === 'en-US') {
     return [
-      'Connect this repository to Kite. If kite is missing, install @kitecd/cli. Then run kite prompt connect --lang en and use the values below. When finished, only tell me whether setup succeeded and whether a new chat is required.',
+      'Help me connect this repo to my Kite workspace. If kite is not installed yet, install @kitecd/cli first, then run `kite prompt connect --lang en` and follow its steps with the details below. Let me know once it is ready to use:',
       '',
       `Workspace ID: ${id}`,
       `Server URL: ${server}`,
@@ -487,7 +508,7 @@ function buildAgentPrompt(token: string) {
     ].join('\n')
   }
   return [
-    '请把当前仓库接入 Kite。没有 kite 时先安装 @kitecd/cli。然后运行 kite prompt connect，并用下面的值完成接入。完成后只告诉我是否成功，以及是否需要新开对话。',
+    '帮我把这个仓库接到 Kite 工作空间吧，没装 kite 的话先装一下 @kitecd/cli，再跑 kite prompt connect 按步骤配好。下面是我这边的配置，配完告诉我能不能直接用：',
     '',
     `工作空间 ID：${id}`,
     `服务地址：${server}`,
@@ -509,12 +530,18 @@ function isUnlinkedTask(task: Task) {
 }
 
 async function copyInitCommand() {
-  await navigator.clipboard.writeText(initCommand.value)
+  await copyTextSafe(initCommand.value)
+  copiedInit.value = true
+  if (copiedInitTimer) window.clearTimeout(copiedInitTimer)
+  copiedInitTimer = window.setTimeout(() => { copiedInit.value = false }, 1800)
   toast.success(t('workspace.initConfigCopied'))
 }
 
 async function copyMcpCommand() {
-  await navigator.clipboard.writeText(agentPrompt.value)
+  await copyTextSafe(agentPrompt.value)
+  copiedPrompt.value = true
+  if (copiedPromptTimer) window.clearTimeout(copiedPromptTimer)
+  copiedPromptTimer = window.setTimeout(() => { copiedPrompt.value = false }, 1800)
   toast.success(t('workspace.mcpCopied'))
 }
 
@@ -1056,6 +1083,8 @@ onBeforeUnmount(() => {
   stopPolling()
   if (reconnectTimer) window.clearTimeout(reconnectTimer)
   if (refreshTimer) window.clearTimeout(refreshTimer)
+  if (copiedPromptTimer) window.clearTimeout(copiedPromptTimer)
+  if (copiedInitTimer) window.clearTimeout(copiedInitTimer)
   revokeAssetUrls()
 })
 </script>
@@ -1095,7 +1124,7 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
-      <nav class="flex flex-wrap gap-1 border-b border-border">
+      <nav class="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border">
         <button
           v-for="tab in ([
             { id: 'overview', label: t('workspace.overview'), icon: ClipboardList },
@@ -1104,7 +1133,7 @@ onBeforeUnmount(() => {
             { id: 'agents', label: t('workspace.agentsTitle'), icon: Bot },
           ] as const)"
           :key="tab.id"
-          class="-mb-px inline-flex h-10 items-center gap-2 border-b-2 px-3 text-sm transition-colors"
+          class="inline-flex h-10 shrink-0 items-center gap-2 whitespace-nowrap border-b-2 px-3 text-sm transition-colors"
           :class="activeTab === tab.id ? 'border-primary text-primary' : 'border-transparent text-textMuted hover:text-textMain'"
           @click="activeTab = tab.id"
         >
@@ -1197,6 +1226,36 @@ onBeforeUnmount(() => {
 
         <aside class="min-w-0 space-y-5">
           <div class="min-w-0 rounded-lg border border-border bg-panel p-5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <span class="flex items-center gap-2">
+                <Bot class="h-4 w-4 text-primary" />
+                <h2 class="text-sm font-semibold text-textMain">{{ t('workspace.mcpConnect') }}</h2>
+              </span>
+              <button
+                class="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-3 text-xs font-medium text-white transition-colors"
+                :class="copiedPrompt ? 'bg-emerald-600 hover:bg-emerald-600' : 'bg-primary hover:bg-primary/90'"
+                @click="copyMcpCommand"
+              >
+                <Check v-if="copiedPrompt" class="h-3.5 w-3.5" />
+                <Copy v-else class="h-3.5 w-3.5" />
+                {{ copiedPrompt ? t('workspace.promptCopied') : t('workspace.copyPrompt') }}
+              </button>
+            </div>
+            <div class="mt-3 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-base p-3.5 text-xs leading-relaxed text-textMain">{{ maskedAgentPrompt }}</div>
+            <div v-if="tokenInfo && !tokenInfo.token" class="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-warning/30 bg-warning/5 px-3 py-2 text-xs text-warning">
+              <span class="min-w-0 flex-1">{{ t('workspace.tokenLegacyHint') }}</span>
+              <button
+                class="inline-flex h-7 shrink-0 items-center gap-1 rounded border border-warning/40 px-2 text-xs text-warning hover:bg-warning/10 disabled:opacity-50"
+                :disabled="rotatingToken"
+                @click="rotateToken"
+              >
+                <RefreshCw class="h-3 w-3" :class="rotatingToken ? 'animate-spin' : ''" />
+                {{ t('workspace.rotateToken') }}
+              </button>
+            </div>
+          </div>
+
+          <div class="min-w-0 rounded-lg border border-border bg-panel p-5">
             <button
               class="flex w-full items-center justify-between gap-2 text-left"
               :aria-expanded="initConfigOpen"
@@ -1215,9 +1274,14 @@ onBeforeUnmount(() => {
             <div v-if="initConfigOpen" class="mt-4 space-y-3">
               <pre class="overflow-x-auto whitespace-pre rounded-md border border-border bg-base p-3 font-mono text-xs text-textMain">{{ initCommand }}</pre>
               <div class="flex flex-wrap items-center gap-2">
-                <button class="inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs text-textMain hover:border-primary/50" @click="copyInitCommand">
-                  <Copy class="h-3.5 w-3.5" />
-                  {{ t('workspace.copyInitCommand') }}
+                <button
+                  class="inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs transition-colors"
+                  :class="copiedInit ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400' : 'border-border text-textMain hover:border-primary/50'"
+                  @click="copyInitCommand"
+                >
+                  <Check v-if="copiedInit" class="h-3.5 w-3.5" />
+                  <Copy v-else class="h-3.5 w-3.5" />
+                  {{ copiedInit ? t('workspace.promptCopied') : t('workspace.copyInitCommand') }}
                 </button>
                 <button class="inline-flex h-8 items-center gap-1.5 rounded-md border border-warning/40 bg-warning/5 px-2.5 text-xs text-warning hover:bg-warning/10 disabled:opacity-50" :disabled="rotatingToken" @click="rotateToken">
                   <RefreshCw class="h-3.5 w-3.5" :class="rotatingToken ? 'animate-spin' : ''" />
@@ -1237,16 +1301,6 @@ onBeforeUnmount(() => {
                 <ChevronDown class="h-3.5 w-3.5" />
                 {{ t('workspace.viewInitCommand') }}
               </span>
-            </button>
-          </div>
-
-          <div class="min-w-0 rounded-lg border border-border bg-panel p-5">
-            <h2 class="text-sm font-semibold text-textMain">{{ t('workspace.mcpConnect') }}</h2>
-            <p class="mt-2 text-xs text-textMuted">{{ t('workspace.mcpConnectHint') }}</p>
-            <pre class="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-base p-3 font-mono text-xs text-textMain">{{ maskedAgentPrompt }}</pre>
-            <button class="mt-3 inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs text-textMain hover:border-primary/50" @click="copyMcpCommand">
-              <Copy class="h-3.5 w-3.5" />
-              {{ t('workspace.copyPrompt') }}
             </button>
           </div>
 

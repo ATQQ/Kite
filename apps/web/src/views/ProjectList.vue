@@ -393,6 +393,16 @@ function clearAllFilters() {
   selectedTagIds.value = []
 }
 
+function resetViewFilters() {
+  searchQuery.value = ''
+  quickView.value = 'all'
+  clearAllFilters()
+}
+
+const hasAnyViewConstraint = computed(() =>
+  Boolean(searchQuery.value.trim()) || quickView.value !== 'all' || hasActiveFilters.value,
+)
+
 const activeFilterCount = computed(() =>
   selectedCategoryIds.value.length + selectedEnvFilters.value.length + selectedTagIds.value.length,
 )
@@ -454,15 +464,24 @@ function currentViewConfig(): ProjectViewConfig {
 
 function applySavedView(view: ProjectSavedView) {
   const cfg = (view?.config || {}) as Partial<ProjectViewConfig>
+  const validCategories = new Set([DEFAULT_FILTER, ...projectStore.categories.map((item) => item.id)])
+  const validEnvs = new Set([DEFAULT_FILTER, ...envOptions.value])
+  const validTags = new Set(projectStore.tags.map((tag) => tag.id))
   searchQuery.value = typeof cfg.q === 'string' ? cfg.q : ''
   quickView.value = QUICK_VIEWS.includes(cfg.quickView as QuickView) ? cfg.quickView as QuickView : 'all'
-  selectedCategoryIds.value = filterIdsFromView(cfg.categories, cfg.category)
-  selectedEnvFilters.value = filterIdsFromView(cfg.envs, cfg.env)
-  selectedTagIds.value = asIdList(cfg.tags)
+  selectedCategoryIds.value = filterIdsFromView(cfg.categories, cfg.category).filter((id) => validCategories.has(id))
+  selectedEnvFilters.value = filterIdsFromView(cfg.envs, cfg.env).filter((id) => validEnvs.has(id))
+  selectedTagIds.value = asIdList(cfg.tags).filter((id) => validTags.has(id))
   sortBy.value = SORT_VALUES.includes(cfg.sort as SortBy) ? cfg.sort as SortBy : 'updated'
   viewMode.value = LAYOUT_VALUES.includes(cfg.layout as LayoutMode) ? cfg.layout as LayoutMode : 'card'
   if (typeof cfg.workspace === 'string' && cfg.workspace.trim()) {
-    selectedWorkspace.value = cfg.workspace.trim()
+    const ws = cfg.workspace.trim()
+    if (
+      activeWorkspaces.value.some((workspace) => workspace.id === ws)
+      || (ws === UNLINKED_SCOPE && hasUnlinkedProjects.value)
+    ) {
+      selectedWorkspace.value = ws
+    }
   }
 }
 
@@ -523,13 +542,28 @@ async function submitViewName() {
   }
 }
 
-async function deleteSavedView(view: ProjectSavedView) {
-  if (!window.confirm(t('project.list.viewDeleteConfirm', { name: view.name }))) return
+const showDeleteViewConfirm = ref(false)
+const deleteViewTarget = ref<ProjectSavedView | null>(null)
+const isDeletingView = ref(false)
+
+function deleteSavedView(view: ProjectSavedView) {
+  deleteViewTarget.value = view
+  showDeleteViewConfirm.value = true
+}
+
+async function confirmDeleteSavedView() {
+  const view = deleteViewTarget.value
+  if (!view || isDeletingView.value) return
+  isDeletingView.value = true
   try {
     await projectStore.deleteProjectView(view.id)
     toast.success(t('project.list.viewDeleteSuccess'))
+    showDeleteViewConfirm.value = false
+    deleteViewTarget.value = null
   } catch (e: any) {
     toast.error(t('project.list.viewDeleteFailed'), e?.message || t('project.list.retryHint'))
+  } finally {
+    isDeletingView.value = false
   }
 }
 
@@ -549,7 +583,7 @@ const envOptions = computed<string[]>(() => {
 const projectCountByEnv = computed(() => {
   const m: Record<string, number> = { default: 0 }
   for (const env of envOptions.value) m[env] = 0
-  for (const project of projectStore.projects) {
+  for (const project of scopedProjects.value) {
     const env = (project.env || '').trim()
     if (!env) m.default++
     else m[env] = (m[env] || 0) + 1
@@ -630,9 +664,9 @@ async function togglePinned(project: Project) {
 }
 
 const projectCountByCategory = computed(() => {
-  const m: Record<string, number> = { all: projectStore.projects.length, default: 0 }
+  const m: Record<string, number> = { all: scopedProjects.value.length, default: 0 }
   for (const c of projectStore.categories) m[c.id] = 0
-  for (const p of projectStore.projects) {
+  for (const p of scopedProjects.value) {
     if (!p.categoryId || !m.hasOwnProperty(p.categoryId)) m.default++
     else m[p.categoryId]++
   }
@@ -1649,16 +1683,18 @@ async function confirmBulkFillRecent() {
       <div class="flex items-center flex-wrap gap-2">
         <button
           @click="openFolderPicker"
-          class="flex items-center px-4 py-2 bg-primary hover:bg-primary/90 text-white rounded-md shadow-[0_0_15px_rgba(59,130,246,0.3)] transition-all font-medium text-sm"
+          class="flex items-center justify-center px-3 sm:px-4 py-2 bg-primary hover:bg-primary/90 text-white rounded-md shadow-[0_0_15px_rgba(59,130,246,0.3)] transition-all font-medium text-sm"
+          :aria-label="t('project.list.pickFolderCreate')"
         >
-          <FolderPlus class="w-4 h-4 mr-2" />
+          <FolderPlus class="w-4 h-4 sm:mr-2" />
           <span class="hidden sm:inline">{{ t('project.list.pickFolderCreate') }}</span>
         </button>
         <button
           @click="showCreateModal = true"
-          class="flex items-center px-4 py-2 border border-border hover:border-primary/50 text-textMain rounded-md transition-all font-medium text-sm"
+          class="flex items-center justify-center px-3 sm:px-4 py-2 border border-border hover:border-primary/50 text-textMain rounded-md transition-all font-medium text-sm"
+          :aria-label="t('project.list.newProjectBtn')"
         >
-          <Plus class="w-4 h-4 mr-2" />
+          <Plus class="w-4 h-4 sm:mr-2" />
           <span class="hidden sm:inline">{{ t('project.list.newProjectBtn') }}</span>
         </button>
       </div>
@@ -1669,8 +1705,8 @@ async function confirmBulkFillRecent() {
       <div class="absolute inset-0 backdrop-blur pointer-events-none" aria-hidden="true"></div>
       <div class="max-w-7xl mx-auto px-4 sm:px-6 md:px-8 py-3">
         <div class="relative">
-          <div class="flex items-center gap-2">
-            <div class="relative flex-1 min-w-0">
+          <div class="flex flex-wrap items-center gap-2">
+            <div class="relative flex-1 min-w-[200px]">
               <Search class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-textMuted pointer-events-none" />
               <input
                 ref="searchInputEl"
@@ -1833,8 +1869,27 @@ async function confirmBulkFillRecent() {
 
     <!-- Card view -->
     <div v-if="listReady && viewMode === 'card'" class="space-y-6">
-      <div v-if="filteredProjects.length === 0" class="text-center py-16 text-textMuted text-sm">
-        {{ t('project.list.emptyScope') }}
+      <div v-if="filteredProjects.length === 0" class="rounded-xl border border-dashed border-border bg-panel/60 px-6 py-14 text-center">
+        <p class="text-sm text-textMuted">{{ t('project.list.emptyScope') }}</p>
+        <div class="mt-4 flex flex-wrap items-center justify-center gap-2">
+          <button
+            v-if="hasAnyViewConstraint"
+            type="button"
+            class="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-base px-3 text-xs text-textMain hover:border-primary/50 transition-colors"
+            @click="resetViewFilters"
+          >
+            {{ t('project.list.resetView') }}
+          </button>
+          <button
+            v-else
+            type="button"
+            class="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-white hover:bg-primary/90 transition-colors"
+            @click="showCreateModal = true"
+          >
+            <Plus class="w-3.5 h-3.5" />
+            {{ t('project.list.newProjectBtn') }}
+          </button>
+        </div>
       </div>
       <template v-else>
         <section v-for="g in groupedProjects" :key="g.key">
@@ -2002,7 +2057,17 @@ async function confirmBulkFillRecent() {
         </thead>
         <tbody v-if="filteredProjects.length === 0">
           <tr>
-            <td colspan="8" class="px-4 py-12 text-center text-textMuted text-sm">{{ t('project.list.emptyScope') }}</td>
+            <td colspan="8" class="px-4 py-12 text-center text-textMuted text-sm">
+              <p>{{ t('project.list.emptyScope') }}</p>
+              <button
+                v-if="hasAnyViewConstraint"
+                type="button"
+                class="mt-3 inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-base px-3 text-xs text-textMain hover:border-primary/50 transition-colors"
+                @click="resetViewFilters"
+              >
+                {{ t('project.list.resetView') }}
+              </button>
+            </td>
           </tr>
         </tbody>
         <template v-for="g in groupedProjects" :key="g.key">
@@ -3070,6 +3135,16 @@ async function confirmBulkFillRecent() {
         </p>
       </div>
     </ConfirmDialog>
+
+    <ConfirmDialog
+      v-model:open="showDeleteViewConfirm"
+      tone="danger"
+      :title="t('project.list.viewDelete')"
+      :message="deleteViewTarget ? t('project.list.viewDeleteConfirm', { name: deleteViewTarget.name }) : ''"
+      :confirm-text="t('common.delete')"
+      :loading="isDeletingView"
+      @confirm="confirmDeleteSavedView"
+    />
 
     <div
       v-if="showViewNameModal"

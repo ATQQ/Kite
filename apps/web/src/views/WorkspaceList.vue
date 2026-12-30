@@ -283,6 +283,13 @@ onMounted(load)
       <Boxes class="mx-auto h-8 w-8 text-textMuted" />
       <h2 class="mt-3 text-sm font-medium text-textMain">{{ t('workspace.empty') }}</h2>
       <p class="mt-1 text-xs text-textMuted">{{ t('workspace.emptyHint') }}</p>
+      <button
+        class="mt-4 inline-flex h-9 items-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-white hover:bg-primary/90 transition-colors"
+        @click="showCreate = true"
+      >
+        <Plus class="h-4 w-4" />
+        {{ t('workspace.create') }}
+      </button>
     </div>
 
     <section v-else class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
