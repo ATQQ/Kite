@@ -17,6 +17,7 @@ export interface Workspace {
   createdAt: string
   updatedAt: string
   projectCount?: number
+  projectIds?: string[]
   requirementCount?: number
   taskCount?: number
   documentCount?: number
@@ -72,6 +73,8 @@ export interface Task {
   requirementId: string
   requirementTitle?: string
   requirementPriority?: string
+  projectIds?: string[]
+  unlinked?: boolean
   title: string
   description?: string | null
   status: TaskStatus
@@ -183,11 +186,29 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     return data
   }
 
+  async function ensureWorkspaceProjectIds(rows: Workspace[]) {
+    const missing = rows.filter((row) => !Array.isArray(row.projectIds))
+    if (missing.length === 0) return rows
+    await Promise.all(missing.map(async (row) => {
+      try {
+        const detail = await apiFetch(`/workspaces/${row.id}`)
+        const projects = Array.isArray(detail?.projects) ? detail.projects : []
+        row.projectIds = projects
+          .map((item: any) => String(item?.projectId || item?.id || ''))
+          .filter(Boolean)
+      } catch {
+        row.projectIds = []
+      }
+    }))
+    return rows
+  }
+
   async function fetchWorkspaces() {
     loading.value = true
     try {
       const data = await apiFetch('/workspaces')
-      workspaces.value = Array.isArray(data) ? data : []
+      const rows = Array.isArray(data) ? data : []
+      workspaces.value = await ensureWorkspaceProjectIds(rows)
     } finally {
       loading.value = false
     }

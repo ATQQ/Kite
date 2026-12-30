@@ -474,9 +474,26 @@ const maskedInitCommand = computed(() =>
   `kite workspace init --workspace ${workspaceId.value} --server ${serverBaseUrl.value} --token ${tokenInfo.value?.token ? 'wst_••••••••' : '<WORKSPACE_TOKEN>'}`,
 )
 
+const mcpCommand = computed(() => [
+  `kite auth set --workspace ${workspaceId.value} --token ${tokenInfo.value?.token || '<WORKSPACE_TOKEN>'}`,
+  'kite connect --agent cursor',
+  'kite connect --agent cursor --skill project',
+].join('\n'))
+
+function isUnlinkedTask(task: Task) {
+  if (task.unlinked) return true
+  const requirement = requirements.value.find((item) => item.id === task.requirementId)
+  return Boolean(requirement && requirement.projectIds.length === 0)
+}
+
 async function copyInitCommand() {
   await navigator.clipboard.writeText(initCommand.value)
   toast.success(t('workspace.initConfigCopied'))
+}
+
+async function copyMcpCommand() {
+  await navigator.clipboard.writeText(mcpCommand.value)
+  toast.success(t('workspace.mcpCopied'))
 }
 
 async function refreshAll() {
@@ -1201,6 +1218,16 @@ onBeforeUnmount(() => {
             </button>
           </div>
 
+          <div class="min-w-0 rounded-lg border border-border bg-panel p-5">
+            <h2 class="text-sm font-semibold text-textMain">{{ t('workspace.mcpConnect') }}</h2>
+            <p class="mt-2 text-xs text-textMuted">{{ t('workspace.mcpConnectHint') }}</p>
+            <pre class="mt-3 overflow-x-auto whitespace-pre rounded-md border border-border bg-base p-3 font-mono text-xs text-textMain">{{ mcpCommand }}</pre>
+            <button class="mt-3 inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs text-textMain hover:border-primary/50" @click="copyMcpCommand">
+              <Copy class="h-3.5 w-3.5" />
+              {{ t('workspace.copyInitCommand') }}
+            </button>
+          </div>
+
           <div class="rounded-lg border border-border bg-panel p-5">
             <div class="flex items-center justify-between">
               <h2 class="text-sm font-semibold text-textMain">{{ t('workspace.pendingPool') }}</h2>
@@ -1211,7 +1238,7 @@ onBeforeUnmount(() => {
               <span class="mt-1 h-2 w-2 shrink-0 rounded-full bg-amber-400" />
               <span class="min-w-0">
                 <span class="block truncate text-xs font-medium text-textMain">{{ task.title }}</span>
-                <span class="mt-0.5 block truncate text-[11px] text-textMuted">{{ task.requirementTitle }}</span>
+                <span class="mt-0.5 block truncate text-[11px] text-textMuted">{{ task.requirementTitle }}<template v-if="isUnlinkedTask(task)"> · {{ t('workspace.unlinked') }}</template></span>
               </span>
             </button>
           </div>
@@ -1304,7 +1331,7 @@ onBeforeUnmount(() => {
                   <span v-for="projectId in selectedRequirement.projectIds" :key="projectId" class="rounded border border-border bg-base px-2 py-1 text-xs text-textMain">
                     {{ current.projects.find((item) => item.projectId === projectId)?.name || projectId }}
                   </span>
-                  <span v-if="selectedRequirement.projectIds.length === 0" class="text-sm text-textMain">{{ t('workspace.entireWorkspace') }}</span>
+                  <span v-if="selectedRequirement.projectIds.length === 0" class="text-sm text-textMain">{{ t('workspace.unlinked') }}</span>
                 </div>
                 <div v-if="selectedRequirement.tags.length" class="mt-3 flex flex-wrap gap-1.5">
                   <span v-for="tag in selectedRequirement.tags" :key="tag.id" class="rounded-full border border-border px-2 py-0.5 text-xs text-textMuted">{{ tag.name }}</span>
@@ -1733,7 +1760,7 @@ onBeforeUnmount(() => {
                 <div class="truncate text-sm font-medium text-textMain">{{ task.title }}</div>
                 <div class="mt-1 flex items-center gap-2 text-xs text-textMuted">
                   <span>{{ task.requirementPriority }}</span>
-                  <span class="truncate">{{ task.requirementTitle }}</span>
+                  <span class="truncate">{{ task.requirementTitle }}<template v-if="isUnlinkedTask(task)"> · {{ t('workspace.unlinked') }}</template></span>
                 </div>
               </button>
             </div>

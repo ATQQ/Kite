@@ -293,13 +293,13 @@ Sources:
 
 ## 七、配置管理
 
-首次使用前，建议配置服务端的访问地址。Deploy Token 可以保存到全局配置，也可以保存到当前项目的 `.env.local`。
+首次使用前，建议配置服务端的访问地址。Deploy Token 默认保存到系统密钥环，也可以保存到当前项目的 `.env.local`。
 
 ```bash
 # 配置部署服务器地址（项目目录下优先写入 kite.config.json，否则写入全局配置）
 kite config:set serverUrl http://127.0.0.1:5431
 
-# 将 Deploy Token 保存到 ~/.kite/config.json（项目目录下按项目存储）
+# 将 Deploy Token 保存到系统密钥环（项目目录下按项目存储）
 kite config:set token kt_1a2b3c4d5e...
 
 # 强制写入全局配置
@@ -313,7 +313,7 @@ kite config:get token
 kite config:get token --reveal
 ```
 
-如果不希望 token 进入全局配置，可以放在当前项目的 `.env.local`：
+如果不希望 token 进入系统密钥环，可以放在当前项目的 `.env.local`：
 
 ```bash
 printf "KITE_DEPLOY_TOKEN=<DEPLOY_TOKEN>\n" >> .env.local
@@ -334,7 +334,7 @@ kite init --project proj_1a2b3c4d5e --token <DEPLOY_TOKEN> --token-store global
 kite init --project proj_1a2b3c4d5e --token <DEPLOY_TOKEN> --token-store local
 ```
 
-`--token-store global` 会写入 `~/.kite/config.json`，`--token-store local` 会写入当前项目 `.env.local`。
+`--token-store global` 会写入系统密钥环，`--token-store local` 会写入当前项目 `.env.local`。`~/.kite/config.json` 不再保存 Token 明文；旧文件里的 Token 会在相关命令执行时迁到密钥环并删除。
 
 ## 九、项目级配置
 
@@ -426,7 +426,8 @@ kite push
 
 CLI 默认读取：
 
-- `~/.kite/config.json` 中的 `serverUrl`、`token`
+- `~/.kite/config.json` 中的 `serverUrl`
+- 系统密钥环中的项目 Deploy Token / Admin Token
 - 当前项目 `.env.local` 中的 `KITE_SERVER_URL`、`KITE_DEPLOY_TOKEN`、`KITE_TOKEN`
 - 当前项目 `kite.config.json` 中的项目配置
 
@@ -445,7 +446,7 @@ kite push --token "YOUR_TEMP_TOKEN" --server "http://test-env:5431" --out "./bui
 1. CLI 参数：`--token`、`--server`、`--project`、`--out`、`--ignore`、`--no-ignore-builtin`
 2. 本地环境变量：`.env.local`（`KITE_SERVER_URL`、`KITE_TOKEN`、`KITE_POST_DEPLOY_ASYNC` 等；`KITE_POST_DEPLOY_ASYNC` 仅在 Web 端未开启 async 时生效，见下方例外）
 3. 项目配置：`kite.config.json`（`serverUrl`、`projectId`、`outputDir`、`postDeployAsync`、`ignore`、`ignoreBuiltin` 等）
-4. 全局配置：`~/.kite/config.json`（`serverUrl`、`token`、`projectToken`）
+4. 全局配置：`~/.kite/config.json` 的 `serverUrl`，以及系统密钥环中的 Token（旧 `config.json` 里的值会在首次读取时迁移）
 
 > **`preDeploy` / `postDeploy` / `postDeployAsync` 平台优先例外**：脚本内容与异步开关**以 Web 管理端项目配置为准**，不在上面的 1-4 链路里。Web 端配置了 `preDeployScript` / `postDeployScript` 时，CLI `--pre` / `--post` / `--command` 及本地 `kite.config.json` 中的同名脚本**不生效**；仅当 Web 端未配置时才用 CLI 上传值。Web 端开启 `postDeployAsync`（true）时强制异步，CLI `--post-deploy-async=false` 无法改回同步；Web 端未开启时 CLI flag 仍可单次开启异步。
 
@@ -535,13 +536,14 @@ kite import kite-backup.zip --strategy overwrite --yes
 - **merge**：行为上等同 `skip-existing`，仅写入目标库不存在的记录。
 - **overwrite**：使用 `INSERT ... ON CONFLICT DO UPDATE` 完整覆盖目标库已有记录。**会改写目标机器的现有 token 等数据**，必须显式 `--yes`。
 
-### 自动恢复 CLI 全局配置
+### 自动写入系统密钥环
 
-`kite import` 在写完 DB 之后，会把每个新导入的项目 token 自动写回 `~/.kite/config.json` 的 `projectToken`（key 为 `projectId`），让开发机执行 `kite push` 时无需再 `kite config:set token`：
+`kite import` 在写完 DB 之后，会把每个新导入的项目 token 写入系统密钥环（account 为 `project:<projectId>`），让开发机执行 `kite push` 时无需再 `kite config:set token`。Token 不会写入 `~/.kite/config.json`。`kite import` 没有 local / `.env.local` 模式，导入 Token 一律进密钥环。
 
-- `skip-existing` / `merge`：仅写入目标机器全局配置中**不存在**的项目 token，已有同 key 的值保留。
-- `overwrite`：覆盖目标机器同 key 的 token。
+- `skip-existing` / `merge`：仅写入密钥环中**不存在**的项目 token，已有同 key 的值保留。
+- `overwrite`：覆盖密钥环中同 key 的 token。
 - 若目标机器的 `~/.kite/config.json` 中没有 `serverUrl`，会写入默认本地地址 `http://127.0.0.1:5431`（适配"刚装好 CLI + `kite serve` 本地部署"的最常见场景）。需要指向远端 server 时执行 `kite config:set serverUrl <url>` 覆盖。
+- 若 `config.json` 里还留有旧 Token，导入时会先迁到密钥环，再从文件中删除。
 
 ### 迁移自检 (kite verify)
 
@@ -558,7 +560,7 @@ kite verify --check-server   # 额外探活 serverUrl（要求 server 已启动�
 |---|---|
 | `kite.db` 三表结构 | `projects` 表存在；`deployments` 引用的 `project_id` 不孤立 |
 | 各项目 `deploy_path` | 路径存在且是目录（artifacts 已正确还原） |
-| 全局 `projectToken` | `~/.kite/config.json` 中每个 project 都有 token；与 DB token 一致 |
+| 项目 Token | 系统密钥环中每个 project 都有 token；与 DB token 一致 |
 | 全局 `serverUrl` | 已配置 |
 | Server 健康 | `--check-server` 时 GET `serverUrl/`，5xx / 网络错误视为失败 |
 
@@ -630,11 +632,11 @@ kite push
 - **导出**：勾选要迁移的项目，可选择是否包含 artifacts、是否包含部署日志，日志多时还能设置"每项目最近 N 条"。点击"导出选中项目"即可下载 `kite-export-<timestamp>.zip`。
 - **导入**：选择本地 zip，选择冲突策略（`skip-existing` / `merge` / `overwrite`）和是否还原 artifacts；`overwrite` 会触发二次确认并要求请求头带 `X-Confirm-Overwrite: yes`。导入完成后面板会展示项目 / 设置 / 部署日志 / artifacts 的逐项摘要。
 
-Web 端与 CLI 共用 `manifest.schemaVersion=1` 的 zip 格式，因此 CLI 导出的包可以从 Web 导入，反之亦然。与 CLI `kite import` 不同的是，Web 导入不会改写 `~/.kite/config.json`（server 本身就是目标端），开发机的 `kite push` 仍按现有 token 工作。
+Web 端与 CLI 共用 `manifest.schemaVersion=1` 的 zip 格式，因此 CLI 导出的包可以从 Web 导入，反之亦然。与 CLI `kite import` 不同的是，Web 导入不会写入本机系统密钥环（server 本身就是目标端），开发机的 `kite push` 仍按现有 token 工作。
 
 ## 十四、运维命令 (kite list / status / logs / rollback)
 
-无需打开浏览器即可查看服务端上项目、部署历史和实时日志，并支持回滚到上一个成功版本。这些命令均通过 admin token 与 server 通信，配置链与 `kite doctor` 一致：`--token` 参数 > `KITE_TOKEN` > `~/.kite/config.json` 中的 `token`。
+无需打开浏览器即可查看服务端上项目、部署历史和实时日志，并支持回滚到上一个成功版本。这些命令均通过 admin token 与 server 通信，配置链与 `kite doctor` 一致：`--token` 参数 > `KITE_TOKEN` > 系统密钥环中的 admin token。
 
 | 命令 | 说明 |
 |------|------|
@@ -701,9 +703,9 @@ AGENTS.md
 
 `AGENTS.md` 中只写入受控的 `kite-workspace` 区块，重复执行不会重复追加，也不会覆盖你原有的内容。
 
-`kite.workspace.json` 只保存 `workspaceId`、可选 `docsDir` 和 Agent 提示配置，不写 Token。Token 写入 `~/.kite/config.json` 的 `workspaceToken[workspaceId]`。CLI 会从当前目录向上查找 manifest，因此单仓和 monorepo 子目录都可使用。默认 `.kite/workspace/` 会加入仓库 `.gitignore`。
+`kite.workspace.json` 只保存 `workspaceId`、可选 `docsDir` 和 Agent 提示配置，不写 Token。Token 存在本机系统密钥环，不写入仓库。CLI 会从当前目录向上查找 manifest，因此单仓和 monorepo 子目录都可使用。默认 `.kite/workspace/` 会加入仓库 `.gitignore`。
 
-上面这段初始化命令（含 Token）可在 Web 工作空间详情页的「初始化配置」卡片随时复看，默认折叠。Token 只存在本机 `~/.kite/config.json`，换电脑不会自动同步；在新机器上打开同一卡片复制命令重新执行一次即可，无需轮换 Token。
+上面这段初始化命令（含 Token）可在 Web 工作空间详情页的「初始化配置」卡片随时复看，默认折叠。Token 只存在本机系统密钥环，换电脑不会自动同步；在新机器上打开同一卡片复制命令重新执行一次即可，无需轮换 Token。
 
 ### 16.2 命令
 
@@ -759,7 +761,33 @@ kite doc revisions doc_xxxxxxxx --agent cursor --json
 
 ### 16.3 多 Agent 接入
 
-所有 Provider 共用同一个 Workspace Token。指令统一写入 `AGENTS.md` 的受控区块，内容只调用 CLI，不写密钥：
+所有 Provider 共用同一个 Workspace Token。Token 存在本机系统密钥环（macOS Keychain、Windows Credential Manager），不写入仓库，也不写入 Agent 的 MCP 配置。
+
+```bash
+kite auth set --workspace ws_xxxxxxxx --token wst_xxxxxxxx
+kite connect --agent cursor
+kite connect --agent claude --scope global
+kite connect --agent cursor --skill project
+kite connect --agent claude --skill global
+```
+
+`kite connect` 会把 stdio MCP（`kite mcp`）写进对应 Agent 的配置。`--skill project` 更新项目 `AGENTS.md` 的受控手册；`--skill global` 把同一份手册装到该 Agent 的全局技能目录。
+
+Agent 优先调用 MCP：`task_create`、`task_inbox`、`task_claim`、`task_update`、`task_release`、`project_resolve`、`workspace_board`。没有 MCP 时仍可使用下面的 CLI。
+
+`kite task create --title "..."` 不传 `--requirement` 时会按当前目录的 git remote 对齐项目；没有 git 时任务记为无关联。`--no-git` 可强制无关联。
+
+### 16.4 项目基本信息
+
+```bash
+kite project list
+kite project show proj_xxxxxxxx
+kite project update proj_xxxxxxxx --name "Demo" --description "..." --deploy-path /var/www/demo
+```
+
+需要先 `kite auth set --token <ADMIN_TOKEN>`。修改会写入操作日志，包含 Token 前缀和来源 IP。
+
+指令统一写入 `AGENTS.md` 的受控区块，内容不写密钥：
 
 * Codex / Cursor / Trae / Gemini CLI / GitHub Copilot 等：原生支持或可导入 `AGENTS.md`
 * Claude Code：需要 v2.1.277 及以上，且工作目录及其上层不存在 `CLAUDE.md` 时才会读取 `AGENTS.md`

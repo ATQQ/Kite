@@ -5,6 +5,7 @@ import ora from 'ora';
 import chalk from 'chalk';
 import { createClient } from '@libsql/client';
 import { ensureKiteHome, readGlobalConfig, writeGlobalConfig } from './home.js';
+import { getSecret, migrateAllLegacySecrets, projectAccount, setSecret } from './credentials.js';
 
 const DEFAULT_LOCAL_SERVER_URL = 'http://127.0.0.1:5431';
 
@@ -236,7 +237,7 @@ export async function runImport(file: string, options: ImportOptions): Promise<v
       const restoreCount = options.restoreArtifacts ? manifest.artifacts.filter(a => a.archive).length : 0;
       console.log(`  Artifacts:   ${options.restoreArtifacts ? `restore ${restoreCount}` : 'available, not restored (pass --restore-artifacts)'}`);
     }
-    console.log(`  Global cfg:  will write projectToken for ${projectsToWrite.length} projects to ~/.kite/config.json`);
+    console.log(`  Keychain:    will store tokens for ${projectsToWrite.length} projects in the OS keychain`);
 
     if (options.dryRun) {
       console.log(chalk.gray('\nDry-run complete. No changes written.'));
@@ -278,10 +279,9 @@ export async function runImport(file: string, options: ImportOptions): Promise<v
 
     writeSpinner.succeed(chalk.green('Database updated.'));
 
-    // 写回 CLI 全局 config，方便目标机器直接 kite push
+    // 把导入项目的 Token 写入系统密钥环，方便目标机器直接 kite push
     try {
-      const globalConfig = readGlobalConfig();
-      const nextProjectToken: Record<string, string> = { ...(globalConfig.projectToken || {}) };
+      migrateAllLegacySecrets();
       let tokenAdded = 0;
       let tokenUpdated = 0;
       let tokenSkipped = 0;
@@ -290,13 +290,13 @@ export async function runImport(file: string, options: ImportOptions): Promise<v
         const projectId = String(p.id);
         const token = p.token != null ? String(p.token) : '';
         if (!projectId || !token) continue;
-        const existing = nextProjectToken[projectId];
-        if (existing === undefined) {
-          nextProjectToken[projectId] = token;
+        const existing = getSecret(projectAccount(projectId));
+        if (!existing) {
+          setSecret(projectAccount(projectId), token);
           tokenAdded++;
         } else if (strategy === 'overwrite') {
           if (existing !== token) {
-            nextProjectToken[projectId] = token;
+            setSecret(projectAccount(projectId), token);
             tokenUpdated++;
           }
         } else {
@@ -304,22 +304,22 @@ export async function runImport(file: string, options: ImportOptions): Promise<v
         }
       }
 
+      const globalConfig = readGlobalConfig();
       const serverUrlMissing = !globalConfig.serverUrl;
       const nextServerUrl = serverUrlMissing ? DEFAULT_LOCAL_SERVER_URL : globalConfig.serverUrl;
 
       writeGlobalConfig({
         ...globalConfig,
         serverUrl: nextServerUrl,
-        projectToken: nextProjectToken,
       });
 
-      console.log(chalk.green('Global config updated (~/.kite/config.json).'));
+      console.log(chalk.green('Project tokens stored in the OS keychain.'));
       console.log(chalk.gray(`  projectToken: + ${tokenAdded} new, ~ ${tokenUpdated} update, - ${tokenSkipped} skip`));
       if (serverUrlMissing) {
         console.log(chalk.gray(`  serverUrl:    set to ${DEFAULT_LOCAL_SERVER_URL} (override via \`kite config:set serverUrl <url>\`)`));
       }
     } catch (err: any) {
-      console.log(chalk.yellow(`  ! Failed to update global config: ${err.message}`));
+      console.log(chalk.yellow(`  ! Failed to store project tokens: ${err.message}`));
     }
 
     if (manifest.includes.artifacts && options.restoreArtifacts) {

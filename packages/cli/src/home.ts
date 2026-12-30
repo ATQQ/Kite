@@ -2,6 +2,9 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
 
 export interface KiteGlobalConfig {
   serverUrl?: string;
@@ -56,11 +59,33 @@ export function readGlobalConfig(): KiteGlobalConfig {
   return JSON.parse(fs.readFileSync(configPath, 'utf-8'));
 }
 
-export function writeGlobalConfig(config: KiteGlobalConfig) {
-  fs.writeFileSync(getConfigPath(), `${JSON.stringify(config, null, 2)}\n`);
+function hasPersistedSecrets(config: KiteGlobalConfig) {
+  return Boolean(
+    config.token
+    || (config.projectToken && Object.keys(config.projectToken).length > 0)
+    || (config.workspaceToken && Object.keys(config.workspaceToken).length > 0),
+  );
 }
 
-export function setGlobalConfig(key: 'serverUrl' | 'token', value: string) {
+function withoutFileSecrets(config: KiteGlobalConfig): KiteGlobalConfig {
+  try {
+    const credentials = require('./credentials.js') as typeof import('./credentials.js');
+    return credentials.migrateConfigSecrets(config);
+  } catch (error) {
+    if (hasPersistedSecrets(config)) throw error;
+    const next = { ...config };
+    delete next.token;
+    delete next.projectToken;
+    delete next.workspaceToken;
+    return next;
+  }
+}
+
+export function writeGlobalConfig(config: KiteGlobalConfig) {
+  fs.writeFileSync(getConfigPath(), `${JSON.stringify(withoutFileSecrets(config), null, 2)}\n`);
+}
+
+export function setGlobalConfig(key: 'serverUrl', value: string) {
   const config = readGlobalConfig();
   config[key] = value;
   writeGlobalConfig(config);

@@ -4,7 +4,7 @@
 
 ### Feature
 
-- 工作空间初始化配置常驻可复看：详情页新增「初始化配置」卡片，默认折叠，展开后给出可直接复制的 `kite workspace init --workspace … --server … --token …` 命令与轮换 Token；Token 会写入本机 `~/.kite/config.json`，换电脑重复执行该命令即可，无需轮换。
+- 工作空间初始化配置常驻可复看：详情页新增「初始化配置」卡片，默认折叠，展开后给出可直接复制的 `kite workspace init --workspace … --server … --token …` 命令与轮换 Token；Token 存在本机系统密钥环，不写入仓库，换电脑重复执行该命令即可，无需轮换。
 - 创建工作空间时可一次多选关联项目，并逐个指定角色。
 - 工作空间详情「关联项目」改为多选批量关联（新增 `PUT /api/workspaces/:id/projects`），已关联项目仍可逐个改角色或解除关联。
 

@@ -83,6 +83,7 @@ export interface AuditContext {
   request?: Request;
   ip?: string;
   traceId?: string;
+  tokenPrefix?: string | null;
 }
 
 export interface AuditPayload {
@@ -106,6 +107,16 @@ function pickIp(ctx: AuditContext): string | null {
   const real = h['x-real-ip'] || h['X-Real-IP' as any];
   if (typeof real === 'string' && real.length > 0) return real;
   return null;
+}
+
+function pickTokenPrefix(ctx: AuditContext): string | null {
+  if (ctx.tokenPrefix) return ctx.tokenPrefix;
+  const h = ctx.headers || {};
+  const auth = h.authorization || h.Authorization;
+  if (typeof auth !== 'string') return null;
+  const match = auth.match(/^Bearer\s+(\S+)/i);
+  if (!match) return null;
+  return match[1].slice(0, 10);
 }
 
 function pickTraceIdFromCtx(ctx: AuditContext): string | null {
@@ -134,6 +145,7 @@ export async function writeAudit(ctx: AuditContext, payload: AuditPayload): Prom
       status: payload.status || 'success',
       errorMessage: payload.errorMessage ?? null,
       actorIp: pickIp(ctx),
+      tokenPrefix: pickTokenPrefix(ctx),
     });
     auditLog.info(
       {

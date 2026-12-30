@@ -12,6 +12,7 @@ interface AuditLogRow {
   createdAt: number
   actor: string | null
   actorIp: string | null
+  tokenPrefix: string | null
   action: string
   targetType: string | null
   targetId: string | null
@@ -37,6 +38,8 @@ const offset = ref(0)
 const filterAction = ref('')
 const filterTargetId = ref('')
 const filterTargetType = ref('')
+const filterTokenPrefix = ref('')
+const filterActorIp = ref('')
 
 const actionOptions = [
   { value: '', label: '全部操作' },
@@ -94,6 +97,8 @@ async function load() {
       action: filterAction.value || undefined,
       targetId: filterTargetId.value || undefined,
       targetType: filterTargetType.value || undefined,
+      tokenPrefix: filterTokenPrefix.value || undefined,
+      actorIp: filterActorIp.value || undefined,
       limit,
       offset: offset.value,
     })
@@ -108,6 +113,8 @@ function resetFilters() {
   filterAction.value = ''
   filterTargetId.value = ''
   filterTargetType.value = ''
+  filterTokenPrefix.value = ''
+  filterActorIp.value = ''
 }
 
 function nextPage() {
@@ -135,12 +142,14 @@ onMounted(() => {
   if (typeof q.action === 'string') filterAction.value = q.action
   if (typeof q.targetId === 'string') filterTargetId.value = q.targetId
   if (typeof q.targetType === 'string') filterTargetType.value = q.targetType
+  if (typeof q.tokenPrefix === 'string') filterTokenPrefix.value = q.tokenPrefix
+  if (typeof q.actorIp === 'string') filterActorIp.value = q.actorIp
   load()
 })
 
 // Auto-apply filters when any of them changes (with debounce for text inputs).
 let debounceTimer: ReturnType<typeof setTimeout> | null = null
-watch([filterAction, filterTargetId, filterTargetType], ([action], [prevAction]) => {
+watch([filterAction, filterTargetId, filterTargetType, filterTokenPrefix, filterActorIp], ([action], [prevAction]) => {
   if (debounceTimer) clearTimeout(debounceTimer)
   // Action 是下拉，立即触发；targetId/targetType 是文本输入，debounce 300ms
   const isTextChange = action === prevAction
@@ -151,6 +160,8 @@ watch([filterAction, filterTargetId, filterTargetType], ([action], [prevAction])
     if (filterAction.value) q.action = filterAction.value
     if (filterTargetId.value) q.targetId = filterTargetId.value
     if (filterTargetType.value) q.targetType = filterTargetType.value
+    if (filterTokenPrefix.value) q.tokenPrefix = filterTokenPrefix.value
+    if (filterActorIp.value) q.actorIp = filterActorIp.value
     router.replace({ query: q })
     load()
   }, delay)
@@ -190,7 +201,7 @@ watch(() => route.query.targetId, (tid) => {
         <Filter class="w-4 h-4" />
         <span>筛选</span>
       </div>
-      <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
         <div>
           <label class="block text-xs text-textMuted mb-1">操作类型</label>
           <select
@@ -218,10 +229,28 @@ watch(() => route.query.targetId, (tid) => {
             class="w-full bg-base border border-border rounded px-3 py-2 text-sm text-textMain focus:border-primary focus:outline-none"
           />
         </div>
+        <div>
+          <label class="block text-xs text-textMuted mb-1">Token 前缀</label>
+          <input
+            v-model="filterTokenPrefix"
+            type="text"
+            placeholder="如 wst_ab12cd"
+            class="w-full bg-base border border-border rounded px-3 py-2 text-sm text-textMain focus:border-primary focus:outline-none font-mono"
+          />
+        </div>
+        <div>
+          <label class="block text-xs text-textMuted mb-1">来源 IP</label>
+          <input
+            v-model="filterActorIp"
+            type="text"
+            placeholder="如 203.0.113.10"
+            class="w-full bg-base border border-border rounded px-3 py-2 text-sm text-textMain focus:border-primary focus:outline-none font-mono"
+          />
+        </div>
         <div class="flex items-end">
           <button
             @click="resetFilters"
-            :disabled="!filterAction && !filterTargetId && !filterTargetType"
+            :disabled="!filterAction && !filterTargetId && !filterTargetType && !filterTokenPrefix && !filterActorIp"
             class="w-full px-3 py-2 bg-base border border-border text-textMuted rounded text-sm hover:border-textMuted hover:text-textMain transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-1.5"
           >
             <X class="w-3.5 h-3.5" />
@@ -246,6 +275,7 @@ watch(() => route.query.targetId, (tid) => {
             <tr class="text-left text-xs text-textMuted">
               <th class="px-4 py-3 font-medium">时间</th>
               <th class="px-4 py-3 font-medium">操作</th>
+              <th class="px-4 py-3 font-medium">Key</th>
               <th class="px-4 py-3 font-medium">目标</th>
               <th class="px-4 py-3 font-medium">摘要</th>
               <th class="px-4 py-3 font-medium">来源 IP</th>
@@ -266,6 +296,7 @@ watch(() => route.query.targetId, (tid) => {
                   {{ actionLabel(row.action) }}
                 </span>
               </td>
+              <td class="px-4 py-3 text-textMuted font-mono text-xs">{{ row.tokenPrefix || '-' }}</td>
               <td class="px-4 py-3">
                 <div v-if="row.targetName" class="text-textMain">{{ row.targetName }}</div>
                 <div v-if="row.targetId" class="text-xs text-textMuted font-mono">{{ row.targetId }}</div>

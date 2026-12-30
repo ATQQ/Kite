@@ -78,6 +78,8 @@ kite config:set serverUrl http://127.0.0.1:5431
 kite config:set token <项目 Deploy Token>
 ```
 
+`kite config:set token` 和 `kite init --token-store global` 会把 Token 写入系统密钥环。只有 `--token-store local` 会把部署 Token 写到当前项目的 `.env.local`。`kite import` 导入的项目 Token 也只进密钥环，不会写入 `~/.kite/config.json`。
+
 2. **在项目根目录创建 `kite.config.json`**
 ```json
 {
@@ -110,7 +112,7 @@ kite workspace status
 kite task inbox --agent cursor
 ```
 
-CLI 会生成 `kite.workspace.json`、`.kite/workspace/`，并把协作规则写进 `AGENTS.md`（只维护受控区块，重复执行不覆盖你原有的内容），从 monorepo 子目录也能向上找到 manifest。Agent 通过 `kite task claim/update` 处理任务，通过 `kite doc pull/push` 同步过程资料；完整命令见 [CLI 文档](./docs/cli.md#十六workspace-工作空间协作)。
+CLI 会生成 `kite.workspace.json`、`.kite/workspace/`，并把协作规则写进 `AGENTS.md`（只维护受控区块，重复执行不覆盖你原有的内容），从 monorepo 子目录也能向上找到 manifest。Workspace Token 存在本机系统密钥环，不写入仓库。Agent 通过 `kite task claim/update` 处理任务，通过 `kite doc pull/push` 同步过程资料；完整命令见 [CLI 文档](./docs/cli.md#十六workspace-工作空间协作)。
 
 ## 📖 更多文档
 - VitePress 文档站：

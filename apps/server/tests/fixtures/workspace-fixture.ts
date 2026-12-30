@@ -166,6 +166,14 @@ assert.deepEqual(
   (await json(seededDetail)).projects.map((row: any) => [row.projectId, row.role]).sort(),
   [['proj_legacy_ws', 'frontend'], ['proj_legacy_ws2', 'backend']].sort(),
 );
+const listedWorkspaces = await api('/api/workspaces');
+assert.equal(listedWorkspaces.status, 200);
+const listedRows = await json(listedWorkspaces);
+assert.equal(listedRows.every((row: any) => Array.isArray(row.projectIds)), true);
+assert.deepEqual(
+  listedRows.find((row: any) => row.name === 'Seeded Workspace')?.projectIds,
+  ['proj_legacy_ws', 'proj_legacy_ws2'],
+);
 
 const createdWithUnknownProject = await api('/api/workspaces', {
   method: 'POST',
@@ -414,6 +422,104 @@ assert.equal(archiveDocument.status, 200);
 const archivedDocument = await api(`/api/workspaces/${workspaceId}/documents/${documentId}`);
 assert.equal(archivedDocument.status, 404);
 assert.equal((await workspaceStore.documents.listRevisions(documentId)).length, 2, 'archiving preserves revisions');
+
+assert.equal(legacyProject!.repoKey ?? null, null);
+
+const captureUnlinked = await api(`/api/workspaces/${workspaceId}/capture`, {
+  method: 'POST',
+  body: JSON.stringify({ title: 'Idea without git' }),
+}, workspaceToken, 'cursor');
+assert.equal(captureUnlinked.status, 200);
+const unlinkedPayload = await json(captureUnlinked);
+assert.equal(unlinkedPayload.unlinked, true);
+assert.equal(unlinkedPayload.requirement.projectIds.length, 0);
+
+const captureLinked = await api(`/api/workspaces/${workspaceId}/capture`, {
+  method: 'POST',
+  headers: { 'x-forwarded-for': '203.0.113.10' },
+  body: JSON.stringify({
+    title: 'Align demo',
+    repoKey: 'git@github.com:Acme/Demo.git',
+    deployPath: '/tmp/kite-demo-a',
+    name: 'Demo',
+  }),
+}, workspaceToken, 'cursor');
+assert.equal(captureLinked.status, 200);
+const linkedPayload = await json(captureLinked);
+assert.equal(linkedPayload.repoKey, 'github.com/acme/demo');
+assert.equal(linkedPayload.createdProject, true);
+
+const captureAgain = await api(`/api/workspaces/${workspaceId}/capture`, {
+  method: 'POST',
+  body: JSON.stringify({
+    title: 'Align demo again',
+    repoKey: 'https://github.com/acme/demo.git',
+    deployPath: '/tmp/kite-demo-b',
+    name: 'Demo',
+  }),
+}, workspaceToken, 'cursor');
+const againPayload = await json(captureAgain);
+assert.equal(againPayload.projectId, linkedPayload.projectId);
+assert.equal(againPayload.createdProject, false);
+const aligned = await db.projects.findByRepoKey('github.com/acme/demo');
+assert.notEqual(aligned?.deployPath, '/tmp/kite-demo-a');
+assert.notEqual(aligned?.deployPath, '/tmp/kite-demo-b');
+assert.equal(aligned?.deployPath, `.deployments/${aligned?.id}`);
+
+const resolveLinked = await api(`/api/workspaces/${workspaceId}/projects/resolve`, {
+  method: 'POST',
+  body: JSON.stringify({
+    repoKey: 'https://github.com/acme/demo.git',
+    deployPath: '/Users/dev/local-checkout',
+    name: 'Demo',
+  }),
+}, workspaceToken, 'cursor');
+assert.equal(resolveLinked.status, 200);
+const resolveLinkedPayload = await json(resolveLinked);
+assert.equal(resolveLinkedPayload.created, false);
+assert.equal(resolveLinkedPayload.project.id, aligned?.id);
+assert.equal(resolveLinkedPayload.project.deployPath, aligned?.deployPath);
+assert.equal('token' in resolveLinkedPayload.project, false);
+assert.equal(JSON.stringify(resolveLinkedPayload).includes(String(aligned?.token)), false);
+
+const resolveCreated = await api(`/api/workspaces/${workspaceId}/projects/resolve`, {
+  method: 'POST',
+  body: JSON.stringify({
+    repoKey: 'git@github.com:Acme/Resolve.git',
+    deployPath: '/Users/dev/another-checkout',
+    name: 'Resolve App',
+  }),
+}, workspaceToken, 'cursor');
+assert.equal(resolveCreated.status, 200);
+const resolveCreatedPayload = await json(resolveCreated);
+assert.equal(resolveCreatedPayload.created, true);
+assert.equal('token' in resolveCreatedPayload.project, false);
+const resolvedProject = await db.projects.findByRepoKey('github.com/acme/resolve');
+assert.ok(resolvedProject);
+assert.equal(resolveCreatedPayload.project.id, resolvedProject!.id);
+assert.equal(resolvedProject!.deployPath, `.deployments/${resolvedProject!.id}`);
+assert.notEqual(resolvedProject!.deployPath, '/Users/dev/another-checkout');
+assert.equal(JSON.stringify(resolveCreatedPayload).includes(String(resolvedProject!.token)), false);
+
+const adminResolve = await api(`/api/workspaces/${workspaceId}/projects/resolve`, {
+  method: 'POST',
+  body: JSON.stringify({
+    repoKey: 'github.com/acme/resolve',
+    deployPath: '/Users/dev/admin-checkout',
+  }),
+});
+assert.equal(adminResolve.status, 200);
+const adminResolvePayload = await json(adminResolve);
+assert.equal(adminResolvePayload.created, false);
+assert.ok(adminResolvePayload.project.token === resolvedProject!.token);
+assert.equal((await db.projects.findById(resolvedProject!.id))?.deployPath, resolvedProject!.deployPath);
+
+const audit = await db.auditLogs.list({
+  action: 'workspace.post.capture',
+  tokenPrefix: workspaceToken.slice(0, 10),
+  actorIp: '203.0.113.10',
+});
+assert.ok(audit.total >= 1);
 
 const forbiddenRotate = await api(`/api/workspaces/${workspaceId}/token/rotate`, { method: 'POST' }, workspaceToken);
 assert.equal(forbiddenRotate.status, 403);

@@ -3,6 +3,7 @@ import path from 'path';
 import chalk from 'chalk';
 import ora from 'ora';
 import { createClient } from '@libsql/client';
+import { getSecret, projectAccount } from './credentials.js';
 import { ensureKiteHome, getConfigPath, readGlobalConfig } from './home.js';
 
 export interface VerifyOptions {
@@ -46,8 +47,7 @@ export async function runVerify(options: VerifyOptions = {}): Promise<void> {
     result.warnings++;
   }
 
-  const globalConfig = fs.existsSync(configPath) ? readGlobalConfig() : { projectToken: {} as Record<string, string> };
-  const projectToken = globalConfig.projectToken || {};
+  const globalConfig = fs.existsSync(configPath) ? readGlobalConfig() : {};
   const hasServerUrl = !!globalConfig.serverUrl;
 
   const client = createClient({ url: `file:${dbPath}` });
@@ -92,12 +92,12 @@ export async function runVerify(options: VerifyOptions = {}): Promise<void> {
         }
       }
 
-      const cliToken = projectToken[id];
+      const cliToken = getSecret(projectAccount(id));
       if (!cliToken) {
-        subIssues.push(chalk.yellow('no projectToken in ~/.kite/config.json (run `kite config:set token`)'));
+        subIssues.push(chalk.yellow('no project token in the OS keychain (run `kite config:set token`)'));
         result.warnings++;
       } else if (dbToken && cliToken !== dbToken) {
-        subIssues.push(chalk.yellow('projectToken differs from DB token (push will hit auth error)'));
+        subIssues.push(chalk.yellow('project token differs from DB token (push will hit auth error)'));
         result.warnings++;
       }
 
@@ -116,8 +116,8 @@ export async function runVerify(options: VerifyOptions = {}): Promise<void> {
     } else {
       console.log(`  ${chalk.green('✓ serverUrl:')} ${globalConfig.serverUrl}`);
     }
-    const tokenKeys = Object.keys(projectToken);
-    console.log(`  ${chalk.green('✓ projectToken:')} ${tokenKeys.length} keys`);
+    const tokenKeys = projectsRows.filter((row) => getSecret(projectAccount(String(row.id)))).length;
+    console.log(`  ${chalk.green('✓ project tokens:')} ${tokenKeys} keys`);
 
     console.log(chalk.bold('\nDeployment integrity:'));
     const projectIdSet = new Set(projectsRows.map(r => String(r.id)));
