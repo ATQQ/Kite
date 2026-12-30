@@ -685,9 +685,9 @@ cli.command('push', 'Push and deploy project')
       const token = options.token
         || localEnv.KITE_DEPLOY_TOKEN
         || localEnv.KITE_TOKEN
-        || globalConfig?.projectToken?.[tokenKey]
-        || (envName ? globalConfig?.projectToken?.[projectId] : undefined)
-        || globalConfig?.token;
+        || getSecret(projectAccount(tokenKey))
+        || (envName ? getSecret(projectAccount(projectId)) : null)
+        || getSecret('admin');
       const serverUrl = options.server || localEnv.KITE_SERVER_URL || projectConfig.serverUrl || globalConfig?.serverUrl;
 
       if (!token && !serverUrl) {

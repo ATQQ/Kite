@@ -299,7 +299,7 @@ Sources:
 # 配置部署服务器地址（项目目录下优先写入 kite.config.json，否则写入全局配置）
 kite config:set serverUrl http://127.0.0.1:5431
 
-# 将 Deploy Token 保存到 ~/.kite/config.json（项目目录下按项目存储）
+# 将 Deploy Token 保存到系统密钥环（项目目录下按项目存储）
 kite config:set token kt_1a2b3c4d5e...
 
 # 强制写入全局配置
@@ -426,7 +426,8 @@ kite push
 
 CLI 默认读取：
 
-- `~/.kite/config.json` 中的 `serverUrl`、`token`
+- `~/.kite/config.json` 中的 `serverUrl`
+- 系统密钥环中的项目 Deploy Token / Admin Token
 - 当前项目 `.env.local` 中的 `KITE_SERVER_URL`、`KITE_DEPLOY_TOKEN`、`KITE_TOKEN`
 - 当前项目 `kite.config.json` 中的项目配置
 
@@ -445,7 +446,7 @@ kite push --token "YOUR_TEMP_TOKEN" --server "http://test-env:5431" --out "./bui
 1. CLI 参数：`--token`、`--server`、`--project`、`--out`、`--ignore`、`--no-ignore-builtin`
 2. 本地环境变量：`.env.local`（`KITE_SERVER_URL`、`KITE_TOKEN`、`KITE_POST_DEPLOY_ASYNC` 等；`KITE_POST_DEPLOY_ASYNC` 仅在 Web 端未开启 async 时生效，见下方例外）
 3. 项目配置：`kite.config.json`（`serverUrl`、`projectId`、`outputDir`、`postDeployAsync`、`ignore`、`ignoreBuiltin` 等）
-4. 全局配置：`~/.kite/config.json`（`serverUrl`、`token`、`projectToken`）
+4. 全局配置：`~/.kite/config.json` 的 `serverUrl`，以及系统密钥环中的 Token（旧 `config.json` 里的值会在首次读取时迁移）
 
 > **`preDeploy` / `postDeploy` / `postDeployAsync` 平台优先例外**：脚本内容与异步开关**以 Web 管理端项目配置为准**，不在上面的 1-4 链路里。Web 端配置了 `preDeployScript` / `postDeployScript` 时，CLI `--pre` / `--post` / `--command` 及本地 `kite.config.json` 中的同名脚本**不生效**；仅当 Web 端未配置时才用 CLI 上传值。Web 端开启 `postDeployAsync`（true）时强制异步，CLI `--post-deploy-async=false` 无法改回同步；Web 端未开启时 CLI flag 仍可单次开启异步。
 
@@ -558,7 +559,7 @@ kite verify --check-server   # 额外探活 serverUrl（要求 server 已启动�
 |---|---|
 | `kite.db` 三表结构 | `projects` 表存在；`deployments` 引用的 `project_id` 不孤立 |
 | 各项目 `deploy_path` | 路径存在且是目录（artifacts 已正确还原） |
-| 全局 `projectToken` | `~/.kite/config.json` 中每个 project 都有 token；与 DB token 一致 |
+| 项目 Token | 系统密钥环中每个 project 都有 token；与 DB token 一致 |
 | 全局 `serverUrl` | 已配置 |
 | Server 健康 | `--check-server` 时 GET `serverUrl/`，5xx / 网络错误视为失败 |
 
@@ -634,7 +635,7 @@ Web 端与 CLI 共用 `manifest.schemaVersion=1` 的 zip 格式，因此 CLI 导
 
 ## 十四、运维命令 (kite list / status / logs / rollback)
 
-无需打开浏览器即可查看服务端上项目、部署历史和实时日志，并支持回滚到上一个成功版本。这些命令均通过 admin token 与 server 通信，配置链与 `kite doctor` 一致：`--token` 参数 > `KITE_TOKEN` > `~/.kite/config.json` 中的 `token`。
+无需打开浏览器即可查看服务端上项目、部署历史和实时日志，并支持回滚到上一个成功版本。这些命令均通过 admin token 与 server 通信，配置链与 `kite doctor` 一致：`--token` 参数 > `KITE_TOKEN` > 系统密钥环中的 admin token。
 
 | 命令 | 说明 |
 |------|------|
@@ -701,9 +702,9 @@ AGENTS.md
 
 `AGENTS.md` 中只写入受控的 `kite-workspace` 区块，重复执行不会重复追加，也不会覆盖你原有的内容。
 
-`kite.workspace.json` 只保存 `workspaceId`、可选 `docsDir` 和 Agent 提示配置，不写 Token。Token 写入 `~/.kite/config.json` 的 `workspaceToken[workspaceId]`。CLI 会从当前目录向上查找 manifest，因此单仓和 monorepo 子目录都可使用。默认 `.kite/workspace/` 会加入仓库 `.gitignore`。
+`kite.workspace.json` 只保存 `workspaceId`、可选 `docsDir` 和 Agent 提示配置，不写 Token。Token 存在本机系统密钥环，不写入仓库。CLI 会从当前目录向上查找 manifest，因此单仓和 monorepo 子目录都可使用。默认 `.kite/workspace/` 会加入仓库 `.gitignore`。
 
-上面这段初始化命令（含 Token）可在 Web 工作空间详情页的「初始化配置」卡片随时复看，默认折叠。Token 只存在本机 `~/.kite/config.json`，换电脑不会自动同步；在新机器上打开同一卡片复制命令重新执行一次即可，无需轮换 Token。
+上面这段初始化命令（含 Token）可在 Web 工作空间详情页的「初始化配置」卡片随时复看，默认折叠。Token 只存在本机系统密钥环，换电脑不会自动同步；在新机器上打开同一卡片复制命令重新执行一次即可，无需轮换 Token。
 
 ### 16.2 命令
 

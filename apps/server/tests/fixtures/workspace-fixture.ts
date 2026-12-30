@@ -462,7 +462,57 @@ const againPayload = await json(captureAgain);
 assert.equal(againPayload.projectId, linkedPayload.projectId);
 assert.equal(againPayload.createdProject, false);
 const aligned = await db.projects.findByRepoKey('github.com/acme/demo');
-assert.equal(aligned?.deployPath, '/tmp/kite-demo-a');
+assert.notEqual(aligned?.deployPath, '/tmp/kite-demo-a');
+assert.notEqual(aligned?.deployPath, '/tmp/kite-demo-b');
+assert.equal(aligned?.deployPath, `.deployments/${aligned?.id}`);
+
+const resolveLinked = await api(`/api/workspaces/${workspaceId}/projects/resolve`, {
+  method: 'POST',
+  body: JSON.stringify({
+    repoKey: 'https://github.com/acme/demo.git',
+    deployPath: '/Users/dev/local-checkout',
+    name: 'Demo',
+  }),
+}, workspaceToken, 'cursor');
+assert.equal(resolveLinked.status, 200);
+const resolveLinkedPayload = await json(resolveLinked);
+assert.equal(resolveLinkedPayload.created, false);
+assert.equal(resolveLinkedPayload.project.id, aligned?.id);
+assert.equal(resolveLinkedPayload.project.deployPath, aligned?.deployPath);
+assert.equal('token' in resolveLinkedPayload.project, false);
+assert.equal(JSON.stringify(resolveLinkedPayload).includes(String(aligned?.token)), false);
+
+const resolveCreated = await api(`/api/workspaces/${workspaceId}/projects/resolve`, {
+  method: 'POST',
+  body: JSON.stringify({
+    repoKey: 'git@github.com:Acme/Resolve.git',
+    deployPath: '/Users/dev/another-checkout',
+    name: 'Resolve App',
+  }),
+}, workspaceToken, 'cursor');
+assert.equal(resolveCreated.status, 200);
+const resolveCreatedPayload = await json(resolveCreated);
+assert.equal(resolveCreatedPayload.created, true);
+assert.equal('token' in resolveCreatedPayload.project, false);
+const resolvedProject = await db.projects.findByRepoKey('github.com/acme/resolve');
+assert.ok(resolvedProject);
+assert.equal(resolveCreatedPayload.project.id, resolvedProject!.id);
+assert.equal(resolvedProject!.deployPath, `.deployments/${resolvedProject!.id}`);
+assert.notEqual(resolvedProject!.deployPath, '/Users/dev/another-checkout');
+assert.equal(JSON.stringify(resolveCreatedPayload).includes(String(resolvedProject!.token)), false);
+
+const adminResolve = await api(`/api/workspaces/${workspaceId}/projects/resolve`, {
+  method: 'POST',
+  body: JSON.stringify({
+    repoKey: 'github.com/acme/resolve',
+    deployPath: '/Users/dev/admin-checkout',
+  }),
+});
+assert.equal(adminResolve.status, 200);
+const adminResolvePayload = await json(adminResolve);
+assert.equal(adminResolvePayload.created, false);
+assert.ok(adminResolvePayload.project.token === resolvedProject!.token);
+assert.equal((await db.projects.findById(resolvedProject!.id))?.deployPath, resolvedProject!.deployPath);
 
 const audit = await db.auditLogs.list({
   action: 'workspace.post.capture',

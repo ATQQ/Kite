@@ -2,7 +2,8 @@ import { describe, expect, it } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { normalizeRepoKey } from '../src/repo-key.js';
+import { execFileSync } from 'node:child_process';
+import { detectGitContext, normalizeRepoKey } from '../src/repo-key.js';
 import { connectAgent } from '../src/connect.js';
 
 describe('repo key', () => {
@@ -10,6 +11,17 @@ describe('repo key', () => {
     expect(normalizeRepoKey('git@github.com:Acme/Demo.git')).toBe('github.com/acme/demo');
     expect(normalizeRepoKey('https://github.com/acme/demo.git')).toBe('github.com/acme/demo');
     expect(normalizeRepoKey('')).toBeNull();
+  });
+
+  it('does not treat the local git root as a deploy path', () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-repo-key-'));
+    execFileSync('git', ['init'], { cwd, stdio: 'ignore' });
+    execFileSync('git', ['remote', 'add', 'origin', 'git@github.com:Acme/Demo.git'], { cwd, stdio: 'ignore' });
+    const git = detectGitContext(cwd);
+    expect(git.repoKey).toBe('github.com/acme/demo');
+    expect(git.name).toBe(path.basename(cwd));
+    expect(git.deployPath).toBeNull();
+    fs.rmSync(cwd, { recursive: true, force: true });
   });
 });
 

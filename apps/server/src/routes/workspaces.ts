@@ -108,6 +108,12 @@ function workspaceToken() {
   return `wst_${randomUUID().replace(/-/g, '')}`;
 }
 
+function projectForCaller(project: Record<string, any>, admin: boolean) {
+  if (admin) return project;
+  const { token: _token, ...safe } = project;
+  return safe;
+}
+
 async function workspaceContext(headers: Record<string, any>, workspaceId: string) {
   const admin = verifyAdminToken(headers);
   if (admin) {
@@ -435,7 +441,7 @@ export const workspaceRoutes = new Elysia()
         success: true,
         created: aligned.created,
         repoKey: aligned.repoKey,
-        project: aligned.project,
+        project: projectForCaller(aligned.project, ctx.admin),
         linked: true,
       };
     } catch (error: any) {

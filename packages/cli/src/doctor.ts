@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
 import chalk from 'chalk';
+import { getSecret } from './credentials.js';
 import { getKiteHome, readGlobalConfig } from './home.js';
 
 type Level = 'ok' | 'warn' | 'error';
@@ -164,7 +165,7 @@ export interface DoctorOptions {
 export async function runDoctor(opts: DoctorOptions = {}): Promise<number> {
   const cfg = readGlobalConfig();
   const serverUrl = opts.server || process.env.KITE_SERVER_URL || cfg.serverUrl;
-  const token = opts.token || process.env.KITE_TOKEN || cfg.token;
+  const token = opts.token || process.env.KITE_TOKEN || getSecret('admin');
 
   const localChecks: Check[] = [
     checkNodeVersion(),

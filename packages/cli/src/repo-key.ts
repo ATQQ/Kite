@@ -43,7 +43,7 @@ export function detectGitContext(cwd = process.cwd()): { repoKey: string | null;
     } catch { /* no origin */ }
     return {
       repoKey: remote ? normalizeRepoKey(remote) : null,
-      deployPath: top,
+      deployPath: null,
       name: path.basename(top),
     };
   } catch {
