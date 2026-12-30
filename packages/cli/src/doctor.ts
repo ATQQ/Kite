@@ -173,7 +173,7 @@ export async function runDoctor(opts: DoctorOptions = {}): Promise<number> {
     checkDiskFree(),
     checkLocalConfig(),
   ];
-  const remoteChecks = await checkRemote({ serverUrl, token });
+  const remoteChecks = await checkRemote({ serverUrl, token: token || undefined });
 
   console.log(chalk.bold('\n[Local]'));
   for (const c of localChecks) {
