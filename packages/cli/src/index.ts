@@ -370,7 +370,7 @@ const askTokenStore = async (): Promise<string> => {
   if (!process.stdin.isTTY) return 'none';
 
   const options = [
-    { value: 'global' as const, label: 'Global config', desc: '~/.kite/config.json' },
+    { value: 'global' as const, label: 'OS keychain', desc: 'macOS Keychain / Windows Credential Manager' },
     { value: 'local' as const, label: 'Local .env.local', desc: 'current project directory' },
     { value: 'none' as const, label: "Don't save", desc: 'save manually later' },
   ];

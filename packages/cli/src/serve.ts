@@ -96,7 +96,7 @@ function ensureAdminToken(): string {
       const existing = match[1].replace(/^['"]|['"]$/g, '');
       const check = isWeakAdminToken(existing);
       if (check.weak) {
-        console.warn(chalk.yellow(`[warn] 当前 ADMIN_TOKEN 强度不足（${check.reason}），建议执行 kite rotate-token 或在 .env.local 中替换为长度 ≥ 24 且包含字母和数字、去重字符 ≥ 8 的随机字符串。`));
+        console.warn(chalk.yellow(`[warn] 当前 ADMIN_TOKEN 强度不足（${check.reason}），建议在 .env.local 中替换为长度 ≥ 24 且包含字母和数字、去重字符 ≥ 8 的随机字符串。`));
       }
       return existing;
     }

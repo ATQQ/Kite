@@ -2,9 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
-import { createRequire } from 'node:module';
-
-const require = createRequire(import.meta.url);
+import { migrateConfigSecrets } from './credentials.js';
 
 export interface KiteGlobalConfig {
   serverUrl?: string;
@@ -69,8 +67,7 @@ function hasPersistedSecrets(config: KiteGlobalConfig) {
 
 function withoutFileSecrets(config: KiteGlobalConfig): KiteGlobalConfig {
   try {
-    const credentials = require('./credentials.js') as typeof import('./credentials.js');
-    return credentials.migrateConfigSecrets(config);
+    return migrateConfigSecrets(config);
   } catch (error) {
     if (hasPersistedSecrets(config)) throw error;
     const next = { ...config };

@@ -91,7 +91,9 @@ async function readJson(res: Response): Promise<any> {
 }
 
 async function expectOk(res: Response, label: string): Promise<any> {
-  if (res.status === 401) throw new Error(`Unauthorized: invalid token (${label})`);
+  if (res.status === 401) {
+    throw new Error(`Unauthorized: admin token mismatch (${label}). Run \`kite auth set --token <ADMIN_TOKEN>\` with the token from \`kite serve\`, or pass --token.`);
+  }
   if (res.status === 404) {
     const body = await readJson(res);
     throw new Error(`Not found: ${body.error || label}`);

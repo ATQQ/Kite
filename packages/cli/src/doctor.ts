@@ -4,7 +4,7 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import chalk from 'chalk';
 import { getSecret } from './credentials.js';
-import { getKiteHome, readGlobalConfig } from './home.js';
+import { getKiteHome, readGlobalConfig, readLocalEnv } from './home.js';
 
 type Level = 'ok' | 'warn' | 'error';
 
@@ -84,7 +84,7 @@ function checkDiskFree(): Check {
 function checkLocalConfig(): Check {
   const cfg = readGlobalConfig();
   if (cfg.serverUrl) return { name: 'Global config', level: 'ok', detail: `serverUrl=${cfg.serverUrl}` };
-  return { name: 'Global config', level: 'warn', detail: 'no serverUrl in ~/.kite/config.json (use `kite config set serverUrl <url>`)' };
+  return { name: 'Global config', level: 'warn', detail: 'no serverUrl in ~/.kite/config.json (use `kite config:set serverUrl <url> --global`)' };
 }
 
 interface RemoteOpts {
@@ -109,18 +109,18 @@ async function checkRemote(opts: RemoteOpts): Promise<Check[]> {
       return out;
     }
   } catch (err: any) {
-    out.push({ name: 'GET /api/health', level: 'error', detail: `network error: ${err?.message}` });
+    out.push({ name: 'GET /api/health', level: 'error', detail: `network error (${base}): ${err?.message} — check if Kite server is running or update via \`kite config:set serverUrl <url> --global\`` });
     return out;
   }
 
   if (!opts.token) {
-    out.push({ name: 'GET /api/health/detail', level: 'warn', detail: 'no admin token (pass --token or configure globally) — detail skipped' });
+    out.push({ name: 'GET /api/health/detail', level: 'warn', detail: 'no admin token (run `kite auth set --token <ADMIN_TOKEN>` or pass --token) — detail skipped' });
     return out;
   }
   try {
     const res = await fetch(`${base}/api/health/detail`, { headers: { Authorization: `Bearer ${opts.token}` } });
     if (res.status === 401) {
-      out.push({ name: 'GET /api/health/detail', level: 'error', detail: 'unauthorized — token mismatch' });
+      out.push({ name: 'GET /api/health/detail', level: 'error', detail: 'unauthorized — admin token mismatch (run `kite auth set --token <ADMIN_TOKEN>` with the token from `kite serve`, or pass --token)' });
       return out;
     }
     const body: any = await res.json().catch(() => ({}));
@@ -164,8 +164,9 @@ export interface DoctorOptions {
 
 export async function runDoctor(opts: DoctorOptions = {}): Promise<number> {
   const cfg = readGlobalConfig();
-  const serverUrl = opts.server || process.env.KITE_SERVER_URL || cfg.serverUrl;
-  const token = opts.token || process.env.KITE_TOKEN || getSecret('admin');
+  const localEnv = readLocalEnv();
+  const serverUrl = opts.server || process.env.KITE_SERVER_URL || localEnv.KITE_SERVER_URL || cfg.serverUrl;
+  const token = opts.token || process.env.KITE_TOKEN || localEnv.KITE_TOKEN || getSecret('admin');
 
   const localChecks: Check[] = [
     checkNodeVersion(),
