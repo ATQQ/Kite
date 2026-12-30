@@ -77,13 +77,17 @@ Nginx 反代示例、`--base` 规范化规则详见 [Quick Start · 启动内置
 kite init --project <PROJECT_ID> --out ./dist --server http://127.0.0.1:5431
 ```
 
-会生成一份不含 Token 的 `kite.config.json`。Deploy Token 可以保存到全局配置或 `.env.local`：
+会生成一份不含 Token 的 `kite.config.json`。Deploy Token 保存到系统密钥环，或放到当前项目的 `.env.local`：
 
 ```bash
-# 保存到 ~/.kite/config.json（按项目存储）
+# 保存到系统密钥环（按项目存储）
 kite config:set token <DEPLOY_TOKEN>
 
-# 或者放到当前项目的 .env.local，不进入全局
+# 初始化时指定保存位置：global 进密钥环，local 进 .env.local
+kite init --project <PROJECT_ID> --token <DEPLOY_TOKEN> --token-store global
+kite init --project <PROJECT_ID> --token <DEPLOY_TOKEN> --token-store local
+
+# 或者放到当前项目的 .env.local
 printf "KITE_DEPLOY_TOKEN=<DEPLOY_TOKEN>\n" >> .env.local
 ```
 
@@ -112,7 +116,7 @@ CLI 与 Server 的所有状态都保存在 `~/.kite`，**升级 CLI 不会覆盖
 
 ```txt
 ~/.kite/
-  config.json        # CLI 全局配置（serverUrl、token 等）
+  config.json        # CLI 全局配置（serverUrl 等，不含 Token）
   kite.db            # Server 侧项目/日志/设置（libSQL 单文件）
   deployments/       # 默认部署根目录
   tmp/               # 上传、解压临时文件

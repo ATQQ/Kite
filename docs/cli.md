@@ -293,7 +293,7 @@ Sources:
 
 ## 七、配置管理
 
-首次使用前，建议配置服务端的访问地址。Deploy Token 可以保存到全局配置，也可以保存到当前项目的 `.env.local`。
+首次使用前，建议配置服务端的访问地址。Deploy Token 默认保存到系统密钥环，也可以保存到当前项目的 `.env.local`。
 
 ```bash
 # 配置部署服务器地址（项目目录下优先写入 kite.config.json，否则写入全局配置）
@@ -313,7 +313,7 @@ kite config:get token
 kite config:get token --reveal
 ```
 
-如果不希望 token 进入全局配置，可以放在当前项目的 `.env.local`：
+如果不希望 token 进入系统密钥环，可以放在当前项目的 `.env.local`：
 
 ```bash
 printf "KITE_DEPLOY_TOKEN=<DEPLOY_TOKEN>\n" >> .env.local
@@ -334,7 +334,7 @@ kite init --project proj_1a2b3c4d5e --token <DEPLOY_TOKEN> --token-store global
 kite init --project proj_1a2b3c4d5e --token <DEPLOY_TOKEN> --token-store local
 ```
 
-`--token-store global` 会写入 `~/.kite/config.json`，`--token-store local` 会写入当前项目 `.env.local`。
+`--token-store global` 会写入系统密钥环，`--token-store local` 会写入当前项目 `.env.local`。`~/.kite/config.json` 不再保存 Token 明文；旧文件里的 Token 会在相关命令执行时迁到密钥环并删除。
 
 ## 九、项目级配置
 
@@ -536,13 +536,14 @@ kite import kite-backup.zip --strategy overwrite --yes
 - **merge**：行为上等同 `skip-existing`，仅写入目标库不存在的记录。
 - **overwrite**：使用 `INSERT ... ON CONFLICT DO UPDATE` 完整覆盖目标库已有记录。**会改写目标机器的现有 token 等数据**，必须显式 `--yes`。
 
-### 自动恢复 CLI 全局配置
+### 自动写入系统密钥环
 
-`kite import` 在写完 DB 之后，会把每个新导入的项目 token 自动写回 `~/.kite/config.json` 的 `projectToken`（key 为 `projectId`），让开发机执行 `kite push` 时无需再 `kite config:set token`：
+`kite import` 在写完 DB 之后，会把每个新导入的项目 token 写入系统密钥环（account 为 `project:<projectId>`），让开发机执行 `kite push` 时无需再 `kite config:set token`。Token 不会写入 `~/.kite/config.json`。`kite import` 没有 local / `.env.local` 模式，导入 Token 一律进密钥环。
 
-- `skip-existing` / `merge`：仅写入目标机器全局配置中**不存在**的项目 token，已有同 key 的值保留。
-- `overwrite`：覆盖目标机器同 key 的 token。
+- `skip-existing` / `merge`：仅写入密钥环中**不存在**的项目 token，已有同 key 的值保留。
+- `overwrite`：覆盖密钥环中同 key 的 token。
 - 若目标机器的 `~/.kite/config.json` 中没有 `serverUrl`，会写入默认本地地址 `http://127.0.0.1:5431`（适配"刚装好 CLI + `kite serve` 本地部署"的最常见场景）。需要指向远端 server 时执行 `kite config:set serverUrl <url>` 覆盖。
+- 若 `config.json` 里还留有旧 Token，导入时会先迁到密钥环，再从文件中删除。
 
 ### 迁移自检 (kite verify)
 
@@ -631,7 +632,7 @@ kite push
 - **导出**：勾选要迁移的项目，可选择是否包含 artifacts、是否包含部署日志，日志多时还能设置"每项目最近 N 条"。点击"导出选中项目"即可下载 `kite-export-<timestamp>.zip`。
 - **导入**：选择本地 zip，选择冲突策略（`skip-existing` / `merge` / `overwrite`）和是否还原 artifacts；`overwrite` 会触发二次确认并要求请求头带 `X-Confirm-Overwrite: yes`。导入完成后面板会展示项目 / 设置 / 部署日志 / artifacts 的逐项摘要。
 
-Web 端与 CLI 共用 `manifest.schemaVersion=1` 的 zip 格式，因此 CLI 导出的包可以从 Web 导入，反之亦然。与 CLI `kite import` 不同的是，Web 导入不会改写 `~/.kite/config.json`（server 本身就是目标端），开发机的 `kite push` 仍按现有 token 工作。
+Web 端与 CLI 共用 `manifest.schemaVersion=1` 的 zip 格式，因此 CLI 导出的包可以从 Web 导入，反之亦然。与 CLI `kite import` 不同的是，Web 导入不会写入本机系统密钥环（server 本身就是目标端），开发机的 `kite push` 仍按现有 token 工作。
 
 ## 十四、运维命令 (kite list / status / logs / rollback)
 

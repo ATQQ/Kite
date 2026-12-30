@@ -78,6 +78,8 @@ kite config:set serverUrl http://127.0.0.1:5431
 kite config:set token <项目 Deploy Token>
 ```
 
+`kite config:set token` 和 `kite init --token-store global` 会把 Token 写入系统密钥环。只有 `--token-store local` 会把部署 Token 写到当前项目的 `.env.local`。`kite import` 导入的项目 Token 也只进密钥环，不会写入 `~/.kite/config.json`。
+
 2. **在项目根目录创建 `kite.config.json`**
 ```json
 {

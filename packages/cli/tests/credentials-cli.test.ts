@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createClient } from '@libsql/client';
+import AdmZip from 'adm-zip';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cliEntry = path.join(here, '../src/index.ts');
@@ -50,6 +51,43 @@ function writeProject(cwd: string, projectId: string, serverUrl: string) {
 function writeConfig(home: string, config: Record<string, unknown>) {
   fs.mkdirSync(home, { recursive: true });
   fs.writeFileSync(path.join(home, 'config.json'), `${JSON.stringify({ telemetry: false, ...config }, null, 2)}\n`);
+}
+
+function readJson(file: string) {
+  return JSON.parse(fs.readFileSync(file, 'utf8'));
+}
+
+function assertNoTokenInFile(file: string, token: string) {
+  if (!fs.existsSync(file)) return;
+  expect(fs.readFileSync(file, 'utf8')).not.toContain(token);
+}
+
+function writeImportZip(file: string, projectId: string, token: string, deployPath: string) {
+  const zip = new AdmZip();
+  const now = new Date().toISOString();
+  zip.addFile('kite-export/manifest.json', Buffer.from(JSON.stringify({
+    schemaVersion: 1,
+    exportedAt: now,
+    kiteVersion: 'test',
+    includes: { settings: false, projects: true, deployments: false, artifacts: false },
+    projectIds: [projectId],
+    artifacts: [],
+  })));
+  zip.addFile('kite-export/projects.json', Buffer.from(JSON.stringify([{
+    id: projectId,
+    name: 'Imported',
+    description: '',
+    deploy_path: deployPath,
+    token,
+    pre_deploy_script: '',
+    post_deploy_script: '',
+    env: '',
+    status: 'idle',
+    created_at: now,
+    updated_at: now,
+  }])));
+  zip.addFile('kite-export/settings.json', Buffer.from('[]'));
+  zip.writeZip(file);
 }
 
 function listen(handler: (request: Request) => Response | Promise<Response>) {
@@ -190,5 +228,115 @@ describe('CLI credential lookup', () => {
     expect(result.stdout).not.toContain('no project token');
     expect(result.stdout).not.toContain('kt_verify');
     expect(result.status).toBe(0);
+  });
+});
+
+describe('CLI token writes', () => {
+  it('stores kite init --token-store global in the credential store, not config.json', async () => {
+    const home = tempHome();
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-cli-init-global-'));
+    homes.push(cwd);
+    writeConfig(home, { serverUrl: 'http://127.0.0.1:9' });
+
+    const result = await runCli([
+      'init',
+      '--project', 'proj_init_global',
+      '--token', 'kt_init_global',
+      '--token-store', 'global',
+    ], { cwd, home });
+
+    expect(result.status).toBe(0);
+    expect(readJson(path.join(home, 'credentials.json'))['project:proj_init_global']).toBe('kt_init_global');
+    const config = readJson(path.join(home, 'config.json'));
+    expect(config.projectToken).toBeUndefined();
+    expect(config.token).toBeUndefined();
+    assertNoTokenInFile(path.join(home, 'config.json'), 'kt_init_global');
+    assertNoTokenInFile(path.join(cwd, 'kite.config.json'), 'kt_init_global');
+    expect(fs.existsSync(path.join(cwd, '.env.local'))).toBe(false);
+  });
+
+  it('stores kite init --token-store local in .env.local only', async () => {
+    const home = tempHome();
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-cli-init-local-'));
+    homes.push(cwd);
+    writeConfig(home, { serverUrl: 'http://127.0.0.1:9' });
+
+    const result = await runCli([
+      'init',
+      '--project', 'proj_init_local',
+      '--token', 'kt_init_local',
+      '--token-store', 'local',
+    ], { cwd, home });
+
+    expect(result.status).toBe(0);
+    expect(fs.readFileSync(path.join(cwd, '.env.local'), 'utf8')).toContain('KITE_DEPLOY_TOKEN=kt_init_local');
+    expect(fs.existsSync(path.join(home, 'credentials.json'))).toBe(false);
+    const config = readJson(path.join(home, 'config.json'));
+    expect(config.projectToken).toBeUndefined();
+    assertNoTokenInFile(path.join(home, 'config.json'), 'kt_init_local');
+  });
+
+  it('stores config:set, auth set and keeps leftover config tokens out of files', async () => {
+    const home = tempHome();
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-cli-config-set-'));
+    homes.push(cwd);
+    writeProject(cwd, 'proj_set', 'http://127.0.0.1:9');
+    writeConfig(home, {
+      serverUrl: 'http://127.0.0.1:9',
+      token: 'admin_legacy_file',
+      projectToken: { proj_legacy_keep: 'kt_legacy_keep' },
+    });
+
+    const setToken = await runCli(['config:set', 'token', 'kt_config_set'], { cwd, home });
+    expect(setToken.status).toBe(0);
+    expect(readJson(path.join(home, 'credentials.json'))['project:proj_set']).toBe('kt_config_set');
+    expect(readJson(path.join(home, 'credentials.json')).admin).toBe('admin_legacy_file');
+    expect(readJson(path.join(home, 'credentials.json'))['project:proj_legacy_keep']).toBe('kt_legacy_keep');
+
+    const auth = await runCli(['auth', 'set', '--token', 'admin_auth_set'], { cwd, home });
+    expect(auth.status).toBe(0);
+    expect(readJson(path.join(home, 'credentials.json')).admin).toBe('admin_auth_set');
+
+    const listed = await runCli(['config:list'], { cwd, home });
+    expect(listed.status).toBe(0);
+    expect(listed.stdout).not.toContain('kt_config_set');
+    expect(listed.stdout).not.toContain('admin_auth_set');
+
+    const shown = await runCli(['config'], { cwd, home });
+    expect(shown.status).toBe(0);
+    expect(shown.stdout).not.toContain('kt_config_set');
+
+    const configText = fs.readFileSync(path.join(home, 'config.json'), 'utf8');
+    expect(configText).not.toContain('kt_config_set');
+    expect(configText).not.toContain('admin_auth_set');
+    expect(configText).not.toContain('admin_legacy_file');
+    expect(configText).not.toContain('kt_legacy_keep');
+    const config = readJson(path.join(home, 'config.json'));
+    expect(config.token).toBeUndefined();
+    expect(config.projectToken).toBeUndefined();
+  });
+
+  it('stores imported project tokens in the credential store and migrates leftover config tokens', async () => {
+    const home = tempHome();
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-cli-import-'));
+    homes.push(cwd);
+    writeConfig(home, {
+      projectToken: { proj_old: 'kt_old_config' },
+    });
+    const zipPath = path.join(cwd, 'kite-export.zip');
+    writeImportZip(zipPath, 'proj_imported', 'kt_imported', path.join(home, 'site'));
+
+    const result = await runCli(['import', zipPath, '--no-restore-artifacts'], { cwd, home });
+    expect(result.status).toBe(0);
+    expect(result.stdout).not.toContain('kt_imported');
+    expect(readJson(path.join(home, 'credentials.json'))['project:proj_imported']).toBe('kt_imported');
+    expect(readJson(path.join(home, 'credentials.json'))['project:proj_old']).toBe('kt_old_config');
+
+    const config = readJson(path.join(home, 'config.json'));
+    expect(config.projectToken).toBeUndefined();
+    expect(config.serverUrl).toBe('http://127.0.0.1:5431');
+    assertNoTokenInFile(path.join(home, 'config.json'), 'kt_imported');
+    assertNoTokenInFile(path.join(home, 'config.json'), 'kt_old_config');
+    expect(fs.existsSync(path.join(cwd, '.env.local'))).toBe(false);
   });
 });

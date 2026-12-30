@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import chalk from 'chalk';
 import readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
-import { getSecret, setSecret, workspaceAccount } from './credentials.js';
+import { getSecret, migrateAllLegacySecrets, setSecret, workspaceAccount } from './credentials.js';
 import { detectGitContext } from './repo-key.js';
 import { getKiteHome, maskToken, readGlobalConfig, writeGlobalConfig } from './home.js';
 
@@ -188,9 +188,10 @@ export async function initWorkspace(options: CommandOptions) {
   };
   fs.writeFileSync(path.join(cwd, 'kite.workspace.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   setSecret(workspaceAccount(workspaceId), token);
-  global.serverUrl = serverUrl;
-  if (global.workspaceToken) delete global.workspaceToken[workspaceId];
-  writeGlobalConfig(global);
+  migrateAllLegacySecrets();
+  const nextGlobal = readGlobalConfig();
+  nextGlobal.serverUrl = serverUrl;
+  writeGlobalConfig(nextGlobal);
   writeInstructionPacks(cwd);
   ensureGitignore(cwd, docsDir);
   fs.mkdirSync(path.join(cwd, docsDir), { recursive: true });

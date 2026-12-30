@@ -115,22 +115,62 @@ function clearLegacy(account: SecretAccount) {
   writeGlobalConfig(config);
 }
 
-export function getSecret(account: SecretAccount): string | null {
+function storeGet(account: SecretAccount) {
   const store = requireStore();
-  const current = store === 'file' ? fileGet(account) : osGet(account);
+  return store === 'file' ? fileGet(account) : osGet(account);
+}
+
+function storeSet(account: SecretAccount, secret: string) {
+  const store = requireStore();
+  if (store === 'file') fileSet(account, secret);
+  else osSet(account, secret);
+}
+
+export function migrateConfigSecrets(config: ReturnType<typeof readGlobalConfig>) {
+  const next = { ...config };
+  const pending: Array<[SecretAccount, string]> = [];
+  if (next.token) pending.push(['admin', next.token]);
+  for (const [id, secret] of Object.entries(next.projectToken || {})) {
+    if (secret) pending.push([`project:${id}`, secret]);
+  }
+  for (const [id, secret] of Object.entries(next.workspaceToken || {})) {
+    if (secret) pending.push([`workspace:${id}`, secret]);
+  }
+  if (pending.length > 0) {
+    requireStore();
+    for (const [account, secret] of pending) {
+      if (!storeGet(account)) storeSet(account, secret);
+    }
+  }
+  delete next.token;
+  delete next.projectToken;
+  delete next.workspaceToken;
+  return next;
+}
+
+export function migrateAllLegacySecrets() {
+  const config = readGlobalConfig();
+  const hasLegacy = Boolean(
+    config.token
+    || (config.projectToken && Object.keys(config.projectToken).length > 0)
+    || (config.workspaceToken && Object.keys(config.workspaceToken).length > 0),
+  );
+  if (!hasLegacy) return;
+  writeGlobalConfig(migrateConfigSecrets(config));
+}
+
+export function getSecret(account: SecretAccount): string | null {
+  const current = storeGet(account);
   if (current) return current;
   const legacy = legacyValue(account);
   if (!legacy) return null;
-  if (store === 'file') fileSet(account, legacy);
-  else osSet(account, legacy);
+  storeSet(account, legacy);
   clearLegacy(account);
   return legacy;
 }
 
 export function setSecret(account: SecretAccount, secret: string) {
-  const store = requireStore();
-  if (store === 'file') fileSet(account, secret);
-  else osSet(account, secret);
+  storeSet(account, secret);
   clearLegacy(account);
 }
 

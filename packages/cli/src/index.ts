@@ -7,8 +7,8 @@ import readline from 'readline/promises';
 import { stdin as input, stdout as output } from 'process';
 import { packProject, type PackResult } from './pack.js';
 import { uploadZip } from './upload.js';
-import { getConfigPath, getKiteHome, maskToken, randomToken, readGlobalConfig, readLocalEnv, setGlobalConfig, writeGlobalConfig, writeLocalEnvValue, listProjectEnvs, resolveProjectConfig, envTokenKey, type ResolvedProjectConfig } from './home.js';
-import { getSecret, projectAccount, setSecret, workspaceAccount } from './credentials.js';
+import { getConfigPath, getKiteHome, maskToken, randomToken, readGlobalConfig, readLocalEnv, setGlobalConfig, writeLocalEnvValue, listProjectEnvs, resolveProjectConfig, envTokenKey, type ResolvedProjectConfig } from './home.js';
+import { getSecret, migrateAllLegacySecrets, projectAccount, setSecret, workspaceAccount } from './credentials.js';
 import { LocalStore } from './local-store.js';
 import { startServe } from './serve.js';
 import { parseIgnoreOption } from './ignore.js';
@@ -102,8 +102,8 @@ cli.command('config:set <key> <value>', 'Set global configuration')
       console.log(chalk.yellow('No kite.config*.json found, setting as global serverUrl.'));
     }
 
-    setGlobalConfig(key as 'serverUrl' | 'token', value);
-    console.log(chalk.green(`Set ${key} = ${key === 'token' ? maskToken(value) : value}`));
+    setGlobalConfig(key as 'serverUrl', value);
+    console.log(chalk.green(`Set ${key} = ${value}`));
   });
 
 cli.command('config:get <key>', 'Get global configuration')
@@ -143,25 +143,15 @@ cli.command('config:get <key>', 'Get global configuration')
 cli.command('config:list', 'List all global configurations')
   .option('--json', 'Output masked JSON')
   .action((options: any) => {
+    migrateAllLegacySecrets();
     const config = readGlobalConfig();
-    const masked = {
-      ...config,
-      token: config.token ? maskToken(config.token) : config.token,
-      projectToken: config.projectToken
-        ? Object.fromEntries(Object.entries(config.projectToken).map(([key, value]) => [key, maskToken(value)]))
-        : config.projectToken,
-      workspaceToken: config.workspaceToken
-        ? Object.fromEntries(Object.entries(config.workspaceToken).map(([key, value]) => [key, maskToken(value)]))
-        : config.workspaceToken,
-    };
+    const masked = { ...config };
+    delete masked.token;
+    delete masked.projectToken;
+    delete masked.workspaceToken;
     if (options.json) return console.log(JSON.stringify(masked, null, 2));
     console.log(masked);
-    if (masked.projectToken && Object.keys(masked.projectToken).length > 0) {
-      console.log(chalk.gray('\nPer-project tokens:'));
-      for (const [pid, tok] of Object.entries(masked.projectToken)) {
-        console.log(`  ${pid}: ${tok}`);
-      }
-    }
+    console.log(chalk.gray('\nTokens are stored in the OS keychain. Use `kite config:get token` to inspect the current project token.'));
   });
 
 cli.command('config', 'Show current effective configuration (merged from all sources)')
@@ -187,7 +177,12 @@ cli.command('config', 'Show current effective configuration (merged from all sou
 
     const projectId = localEnv.KITE_PROJECT_ID || projectConfig.projectId;
     const tokenKey = projectId ? envTokenKey(projectId, envName) : '';
-    const token = localEnv.KITE_DEPLOY_TOKEN || localEnv.KITE_TOKEN || globalConfig.projectToken?.[tokenKey] || (envName && projectId ? globalConfig.projectToken?.[projectId] : undefined) || globalConfig.token;
+    migrateAllLegacySecrets();
+    const token = localEnv.KITE_DEPLOY_TOKEN
+      || localEnv.KITE_TOKEN
+      || (tokenKey ? getSecret(projectAccount(tokenKey)) : null)
+      || (envName && projectId ? getSecret(projectAccount(projectId)) : null)
+      || getSecret('admin');
     const serverUrl = localEnv.KITE_SERVER_URL || projectConfig.serverUrl || globalConfig.serverUrl;
     const outputDir = localEnv.KITE_OUTPUT_DIR || projectConfig.outputDir || './';
     const preDeploy = localEnv.KITE_PRE_DEPLOY || projectConfig.preDeploy;
@@ -499,10 +494,11 @@ cli.command('init', 'Create kite.config.json without writing token into source c
       const tokenStore = options.tokenStore || await askTokenStore();
       const tokenKey = envTokenKey(projectId, env);
       if (tokenStore === 'global') {
-        const config = readGlobalConfig();
-        config.projectToken = { ...config.projectToken, [tokenKey]: options.token };
-        writeGlobalConfig(config);
-        console.log(chalk.green(`Saved token for ${tokenKey} to ${getKiteHome()}/config.json`));
+        setSecret(projectAccount(tokenKey), options.token);
+        const tokenWhere = process.env.KITE_CREDENTIALS_FALLBACK === '1'
+          ? `${getKiteHome()}/credentials.json`
+          : 'the OS keychain';
+        console.log(chalk.green(`Saved token for ${tokenKey} to ${tokenWhere}`));
       } else if (tokenStore === 'local') {
         writeLocalEnvValue('KITE_DEPLOY_TOKEN', options.token);
         console.log(chalk.green('Saved token to .env.local'));
@@ -1167,4 +1163,5 @@ registerWorkspaceCommands(cli);
 cli.help();
 const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8'));
 cli.version(pkg.version);
+migrateAllLegacySecrets();
 cli.parse();
