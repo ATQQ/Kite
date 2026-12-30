@@ -1,4 +1,29 @@
 # 更新日志
+
+## 未发布
+
+### Feature
+
+- 工作空间任务可用 MCP 对齐：当前目录有 git remote 时关联已有项目或新建项目，没有 git remote 时任务记为无关联。Agent 可用 `task_create`、`task_inbox`、`task_claim`、`task_update`、`task_release`、`project_resolve`、`workspace_board`
+- 对齐时自动新建的项目，部署路径使用 `default_deploy_path/<projectId>`（默认 `.deployments/<projectId>`），不使用调用方的本机目录；已有项目的部署路径不会被对齐请求改掉
+- 项目列表按工作空间分组，未归入工作空间的项目单独列出；分类、环境、标签改为多选筛选
+- 项目列表恢复快捷视图和保存视图；分类、环境和标签筛选在未选中时分别显示名称
+
+### Bugfix
+
+- `kite push`、`kite doctor`、`kite verify` 从系统密钥环读取 Token
+
+### Security
+
+- 全局 Token 只存系统密钥环。`kite init --token-store global`、`kite config:set`、`kite auth set`、`kite workspace init`、`kite import` 不再把 Token 写入 `~/.kite/config.json`；只有 `--token-store local` 写入当前项目 `.env.local`。旧配置文件里的 Token 会迁到密钥环并从文件删除
+- macOS 将 Kite 密钥保存在登录钥匙串的一项中，读写走系统自带的 security。更换 Node 版本或升级 CLI 依赖后，不再按程序重复授权
+- Workspace Token 调用项目对齐接口时，返回结果不再包含项目部署 Token
+
+### Docs
+
+- 更新 CLI、API 与 README：补充 MCP 工具、密钥环存储、项目对齐接口与项目列表筛选说明
+- 文档首页给出一段 prompt。用户复制后发给 Agent；Agent 安装 CLI 后运行 `kite prompt`，安装、部署和接入步骤由该命令打印。工作空间详情页只复制工作空间、服务地址和 Token
+
 ## v1.10.0 (2026/10/14)
 
 ### Feature

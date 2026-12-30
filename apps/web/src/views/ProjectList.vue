@@ -3,9 +3,9 @@ import { ref, computed, onMounted, onBeforeUnmount, nextTick, watch } from 'vue'
 import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useProjectStore } from '../store/project'
-import type { Category, Tag as TagType, Project } from '../store/project'
+import type { Category, Tag as TagType, Project, ProjectSavedView, ProjectViewConfig } from '../store/project'
 import { useWorkspaceStore } from '../store/workspace'
-import { Plus, MoreVertical, Server, Clock, ScrollText, FolderPlus, Trash2, RefreshCw, XCircle, AlertTriangle, Pencil, FolderOpen, LayoutGrid, List as ListIcon, Tag, FolderTree, ChevronRight, Tags as TagsIcon, X as XIcon, Activity, CheckSquare, Square, MinusSquare, History, ShieldCheck, ShieldOff, Search, Pin } from 'lucide-vue-next'
+import { Plus, MoreVertical, Server, Clock, ScrollText, FolderPlus, Trash2, RefreshCw, XCircle, AlertTriangle, Pencil, FolderOpen, LayoutGrid, List as ListIcon, Tag, FolderTree, ChevronRight, Tags as TagsIcon, X as XIcon, Activity, CheckSquare, Square, MinusSquare, History, ShieldCheck, ShieldOff, Search, Pin, Bookmark, BookmarkPlus } from 'lucide-vue-next'
 import { useToast } from '../composables/useToast'
 import FolderPickerDialog from '../components/FolderPickerDialog.vue'
 import ProjectTagsEditor from '../components/ProjectTagsEditor.vue'
@@ -25,9 +25,11 @@ const router = useRouter()
 const toast = useToast()
 const { t } = useI18n()
 
+type QuickView = 'all' | 'pinned' | 'recent' | 'undeployed' | 'abnormal'
 type SortBy = 'updated' | 'created' | 'name' | 'lastDeploy'
 type LayoutMode = 'card' | 'list'
 
+const QUICK_VIEWS: QuickView[] = ['all', 'pinned', 'recent', 'undeployed', 'abnormal']
 const SORT_VALUES: SortBy[] = ['updated', 'created', 'name', 'lastDeploy']
 const LAYOUT_VALUES: LayoutMode[] = ['card', 'list']
 const UNLINKED_SCOPE = 'unlinked'
@@ -48,6 +50,7 @@ function readQuerySnapshot() {
   const q = route.query
   return {
     q: typeof q.q === 'string' ? q.q : '',
+    quickView: pickQueryString(q.view, QUICK_VIEWS, 'all') as QuickView,
     workspace: typeof q.workspace === 'string' ? q.workspace : '',
     categories: parseCsvQuery(q.category),
     envs: parseCsvQuery(q.env),
@@ -59,6 +62,7 @@ function readQuerySnapshot() {
 
 const initialQuery = readQuerySnapshot()
 const searchQuery = ref(initialQuery.q)
+const quickView = ref<QuickView>(initialQuery.quickView)
 const selectedWorkspace = ref(initialQuery.workspace)
 const selectedCategoryIds = ref<string[]>(initialQuery.categories)
 const selectedEnvFilters = ref<string[]>(initialQuery.envs)
@@ -94,6 +98,7 @@ function buildQuery(): Record<string, string> {
   const query: Record<string, string> = {}
   const term = searchQuery.value.trim()
   if (term) query.q = term
+  if (quickView.value !== 'all') query.view = quickView.value
   if (activeWorkspaces.value.length > 0 && selectedWorkspace.value) query.workspace = selectedWorkspace.value
   if (selectedCategoryIds.value.length > 0) query.category = [...selectedCategoryIds.value].sort().join(',')
   if (selectedEnvFilters.value.length > 0) query.env = [...selectedEnvFilters.value].sort().join(',')
@@ -127,6 +132,7 @@ function applyQuerySnapshot() {
   const snap = readQuerySnapshot()
   applyingFromRoute = true
   searchQuery.value = snap.q
+  quickView.value = snap.quickView
   selectedWorkspace.value = snap.workspace
   selectedCategoryIds.value = snap.categories
   selectedEnvFilters.value = snap.envs
@@ -137,7 +143,7 @@ function applyQuerySnapshot() {
 }
 
 watch(
-  [searchQuery, selectedWorkspace, selectedCategoryIds, selectedEnvFilters, selectedTagIds, sortBy, viewMode],
+  [searchQuery, quickView, selectedWorkspace, selectedCategoryIds, selectedEnvFilters, selectedTagIds, sortBy, viewMode],
   scheduleUrlSync,
 )
 watch(() => route.query, () => {
@@ -173,6 +179,10 @@ function onGlobalKeydown(e: KeyboardEvent) {
     }
     if (showTagModal.value) {
       showTagModal.value = false
+      return
+    }
+    if (showViewNameModal.value) {
+      showViewNameModal.value = false
       return
     }
     if (target === searchInputEl.value && searchQuery.value) searchQuery.value = ''
@@ -212,6 +222,7 @@ onMounted(async () => {
     projectStore.fetchProjects(),
     projectStore.fetchCategories(),
     projectStore.fetchTags(),
+    projectStore.fetchProjectViews(),
     workspaceStore.fetchWorkspaces(),
   ])
   listReady.value = true
@@ -315,9 +326,22 @@ const searchedProjects = computed<Project[]>(() => {
   })
 })
 
+function matchesQuickView(p: Project): boolean {
+  switch (quickView.value) {
+    case 'pinned': return Boolean(p.pinnedAt)
+    case 'recent': return Boolean(p.lastOpenedAt)
+    case 'undeployed': return !p.lastDeployAt
+    case 'abnormal': return p.status === 'failed'
+    default: return true
+  }
+}
+
 function compareProjects(a: Project, b: Project): number {
   const pin = Number(Boolean(b.pinnedAt)) - Number(Boolean(a.pinnedAt))
   if (pin) return pin
+  if (quickView.value === 'recent') {
+    return timeValue(b.lastOpenedAt) - timeValue(a.lastOpenedAt)
+  }
   switch (sortBy.value) {
     case 'name':
       return a.name.localeCompare(b.name, 'zh-Hans-CN')
@@ -339,6 +363,7 @@ const filteredProjects = computed<Project[]>(() => {
   const envs = selectedEnvFilters.value
   const tagIds = selectedTagIds.value
   const list = searchedProjects.value.filter((project) => {
+    if (!matchesQuickView(project)) return false
     if (categories.length > 0) {
       const categoryKey = project.categoryId || DEFAULT_FILTER
       if (!categories.includes(categoryKey)) return false
@@ -373,12 +398,140 @@ const activeFilterCount = computed(() =>
 )
 const hasActiveFilters = computed(() => activeFilterCount.value > 0)
 
+const quickViews = computed<Array<{ key: QuickView; label: string; icon: any }>>(() => ([
+  { key: 'all', label: t('project.list.quickAll'), icon: LayoutGrid },
+  { key: 'pinned', label: t('project.list.quickPinned'), icon: Pin },
+  { key: 'recent', label: t('project.list.quickRecent'), icon: Clock },
+  { key: 'undeployed', label: t('project.list.quickUndeployed'), icon: ShieldOff },
+  { key: 'abnormal', label: t('project.list.quickAbnormal'), icon: AlertTriangle },
+]))
+
 const sortOptions = computed<Array<{ key: SortBy; label: string }>>(() => ([
   { key: 'updated', label: t('project.list.sortUpdated') },
   { key: 'created', label: t('project.list.sortCreated') },
   { key: 'name', label: t('project.list.sortName') },
   { key: 'lastDeploy', label: t('project.list.sortLastDeploy') },
 ]))
+
+function asIdList(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  return value
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
+function filterIdsFromView(list: unknown, single: unknown): string[] {
+  if (Array.isArray(list)) return asIdList(list)
+  if (typeof single === 'string' && single.trim() && single !== 'all') return [single.trim()]
+  return []
+}
+
+function sameIds(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false
+  const left = [...a].sort()
+  const right = [...b].sort()
+  return left.every((id, index) => id === right[index])
+}
+
+function currentViewConfig(): ProjectViewConfig {
+  const categories = [...selectedCategoryIds.value]
+  const envs = [...selectedEnvFilters.value]
+  return {
+    quickView: quickView.value,
+    q: searchQuery.value.trim(),
+    workspace: selectedWorkspace.value,
+    category: categories[0] || 'all',
+    categories,
+    env: envs[0] || 'all',
+    envs,
+    tags: [...selectedTagIds.value],
+    sort: sortBy.value,
+    group: 'none',
+    layout: viewMode.value,
+  }
+}
+
+function applySavedView(view: ProjectSavedView) {
+  const cfg = (view?.config || {}) as Partial<ProjectViewConfig>
+  searchQuery.value = typeof cfg.q === 'string' ? cfg.q : ''
+  quickView.value = QUICK_VIEWS.includes(cfg.quickView as QuickView) ? cfg.quickView as QuickView : 'all'
+  selectedCategoryIds.value = filterIdsFromView(cfg.categories, cfg.category)
+  selectedEnvFilters.value = filterIdsFromView(cfg.envs, cfg.env)
+  selectedTagIds.value = asIdList(cfg.tags)
+  sortBy.value = SORT_VALUES.includes(cfg.sort as SortBy) ? cfg.sort as SortBy : 'updated'
+  viewMode.value = LAYOUT_VALUES.includes(cfg.layout as LayoutMode) ? cfg.layout as LayoutMode : 'card'
+  if (typeof cfg.workspace === 'string' && cfg.workspace.trim()) {
+    selectedWorkspace.value = cfg.workspace.trim()
+  }
+}
+
+const activeViewId = computed<string | null>(() => {
+  const cfg = currentViewConfig()
+  const match = projectStore.projectViews.find((view) => {
+    const c = (view?.config || {}) as Partial<ProjectViewConfig>
+    const savedWorkspace = typeof c.workspace === 'string' ? c.workspace : ''
+    if (savedWorkspace && savedWorkspace !== (cfg.workspace || '')) return false
+    return (c.quickView || 'all') === cfg.quickView
+      && (c.q || '') === cfg.q
+      && sameIds(filterIdsFromView(c.categories, c.category), cfg.categories || [])
+      && sameIds(filterIdsFromView(c.envs, c.env), cfg.envs || [])
+      && sameIds(asIdList(c.tags), cfg.tags)
+      && (c.sort || 'updated') === cfg.sort
+      && (c.layout || 'card') === cfg.layout
+  })
+  return match?.id ?? null
+})
+
+const showViewNameModal = ref(false)
+const viewNameInput = ref('')
+const viewNameMode = ref<'create' | 'rename'>('create')
+const viewNameTargetId = ref<string | null>(null)
+const isSavingViewName = ref(false)
+
+function openCreateView() {
+  viewNameMode.value = 'create'
+  viewNameTargetId.value = null
+  viewNameInput.value = ''
+  showViewNameModal.value = true
+}
+
+function openRenameView(view: ProjectSavedView) {
+  viewNameMode.value = 'rename'
+  viewNameTargetId.value = view.id
+  viewNameInput.value = view.name
+  showViewNameModal.value = true
+}
+
+async function submitViewName() {
+  const name = viewNameInput.value.trim()
+  if (!name || isSavingViewName.value) return
+  isSavingViewName.value = true
+  try {
+    if (viewNameMode.value === 'create') {
+      await projectStore.createProjectView(name, currentViewConfig())
+      toast.success(t('project.list.viewSaveSuccess', { name }))
+    } else if (viewNameTargetId.value) {
+      await projectStore.updateProjectView(viewNameTargetId.value, { name })
+      toast.success(t('project.list.viewRenameSuccess'))
+    }
+    showViewNameModal.value = false
+  } catch (e: any) {
+    toast.error(t('project.list.viewSaveFailed'), e?.data?.error || e?.message || t('project.list.retryHint'))
+  } finally {
+    isSavingViewName.value = false
+  }
+}
+
+async function deleteSavedView(view: ProjectSavedView) {
+  if (!window.confirm(t('project.list.viewDeleteConfirm', { name: view.name }))) return
+  try {
+    await projectStore.deleteProjectView(view.id)
+    toast.success(t('project.list.viewDeleteSuccess'))
+  } catch (e: any) {
+    toast.error(t('project.list.viewDeleteFailed'), e?.message || t('project.list.retryHint'))
+  }
+}
 
 const envOptions = computed<string[]>(() => {
   const set = new Set<string>()
@@ -1544,7 +1697,6 @@ async function confirmBulkFillRecent() {
               v-model="selectedCategoryIds"
               :options="categoryFilterOptions"
               :label="t('project.list.filterCategoryLabel')"
-              :empty-label="t('project.list.filterAll')"
               :clear-label="t('project.list.filterClearTags')"
               :aria-label="t('project.list.filterCategoryLabel')"
             />
@@ -1552,7 +1704,6 @@ async function confirmBulkFillRecent() {
               v-model="selectedEnvFilters"
               :options="envFilterOptions"
               :label="t('project.list.filterEnvLabel')"
-              :empty-label="t('project.list.filterAll')"
               :clear-label="t('project.list.filterClearTags')"
               :aria-label="t('project.list.filterEnvLabel')"
             />
@@ -1560,7 +1711,6 @@ async function confirmBulkFillRecent() {
               v-model="selectedTagIds"
               :options="tagFilterOptions"
               :label="t('project.list.filterTagsLabel')"
-              :empty-label="t('project.list.filterAll')"
               :clear-label="t('project.list.filterClearTags')"
               :aria-label="t('project.list.filterTagsLabel')"
             />
@@ -1620,6 +1770,47 @@ async function confirmBulkFillRecent() {
               :class="selectedWorkspace === 'unlinked' ? 'bg-primary/15 text-primary border-primary/40' : 'bg-panel text-textMuted border-border hover:text-textMain'"
             >
               {{ t('project.list.unlinkedWorkspace') }}
+            </button>
+          </div>
+
+          <div class="mt-2.5 flex flex-wrap items-center gap-2">
+            <button
+              v-for="qv in quickViews"
+              :key="qv.key"
+              type="button"
+              @click="quickView = qv.key"
+              :aria-pressed="quickView === qv.key"
+              class="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border transition-colors"
+              :class="quickView === qv.key ? 'bg-primary/15 text-primary border-primary/40' : 'bg-panel text-textMuted border-border hover:text-textMain'"
+            >
+              <component :is="qv.icon" class="w-3.5 h-3.5" />
+              {{ qv.label }}
+            </button>
+            <div v-if="projectStore.projectViews.length > 0" class="shrink-0 w-px h-4 bg-border mx-1"></div>
+            <div
+              v-for="v in projectStore.projectViews"
+              :key="v.id"
+              class="shrink-0 group/view inline-flex items-center rounded-full border transition-colors"
+              :class="activeViewId === v.id ? 'border-primary/40 bg-primary/10 text-primary' : 'border-border bg-panel text-textMuted hover:text-textMain'"
+            >
+              <button type="button" class="inline-flex items-center gap-1.5 pl-3 pr-1 py-1.5 text-xs" @click="applySavedView(v)" :title="t('project.list.viewApply')">
+                <Bookmark class="w-3.5 h-3.5" />
+                {{ v.name }}
+              </button>
+              <button type="button" class="p-1 text-textMuted hover:text-textMain transition-opacity" @click.stop="openRenameView(v)" :title="t('project.list.viewRename')" :aria-label="t('project.list.viewRename')">
+                <Pencil class="w-3 h-3" />
+              </button>
+              <button type="button" class="p-1 pr-2 text-textMuted hover:text-danger transition-opacity" @click.stop="deleteSavedView(v)" :title="t('project.list.viewDelete')" :aria-label="t('project.list.viewDelete')">
+                <Trash2 class="w-3 h-3" />
+              </button>
+            </div>
+            <button
+              type="button"
+              @click="openCreateView"
+              class="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs border border-dashed border-border text-textMuted hover:text-primary hover:border-primary/50 transition-colors"
+            >
+              <BookmarkPlus class="w-3.5 h-3.5" />
+              {{ t('project.list.viewSave') }}
             </button>
           </div>
 
@@ -2879,6 +3070,46 @@ async function confirmBulkFillRecent() {
         </p>
       </div>
     </ConfirmDialog>
+
+    <div
+      v-if="showViewNameModal"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+      @click.self="showViewNameModal = false"
+    >
+      <div class="bg-panel border border-border rounded-xl w-full max-w-md p-6 shadow-2xl">
+        <h2 class="text-lg font-semibold text-textMain mb-4">
+          {{ viewNameMode === 'create' ? t('project.list.viewSaveTitle') : t('project.list.viewRenameTitle') }}
+        </h2>
+        <label class="block text-sm font-medium text-textMuted mb-1.5">{{ t('project.list.viewNameLabel') }}</label>
+        <input
+          v-model="viewNameInput"
+          type="text"
+          maxlength="50"
+          :disabled="isSavingViewName"
+          class="w-full bg-base border border-border rounded-md px-3 py-2 text-textMain focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/50 transition-all text-sm disabled:opacity-60"
+          :placeholder="t('project.list.viewNamePlaceholder')"
+          @keydown.enter.prevent="submitViewName"
+        />
+        <p class="text-xs text-textMuted mt-2">{{ t('project.list.viewNameHint') }}</p>
+        <div class="mt-6 flex justify-end space-x-3">
+          <button
+            type="button"
+            @click="showViewNameModal = false"
+            :disabled="isSavingViewName"
+            class="px-4 py-2 text-sm font-medium text-textMuted hover:text-textMain dark:hover:bg-white/5 hover:bg-black/5 rounded-md transition-colors disabled:opacity-50"
+          >{{ t('common.cancel') }}</button>
+          <button
+            type="button"
+            @click="submitViewName"
+            :disabled="isSavingViewName || !viewNameInput.trim()"
+            class="px-4 py-2 text-sm font-medium bg-primary text-white rounded-md hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center"
+          >
+            <RefreshCw v-if="isSavingViewName" class="w-4 h-4 mr-2 animate-spin" />
+            {{ t('common.confirm') }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 

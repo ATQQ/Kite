@@ -34,7 +34,8 @@ const triggerText = computed(() => {
   if (props.modelValue.length === 0) return props.emptyLabel || props.label
   if (props.modelValue.length === 1) {
     const opt = props.options.find((item) => item.value === props.modelValue[0])
-    return opt?.label || props.modelValue[0]
+    const selected = opt?.label || props.modelValue[0]
+    return props.label ? `${props.label} · ${selected}` : selected
   }
   return `${props.label} · ${props.modelValue.length}`
 })
@@ -69,7 +70,7 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', onDocumentPointerD
   <div ref="rootEl" class="relative shrink-0">
     <button
       type="button"
-      class="inline-flex items-center gap-1.5 max-w-[11rem] px-2.5 py-2 text-sm rounded-md border transition-colors"
+      class="inline-flex items-center gap-1.5 max-w-[14rem] px-2.5 py-2 text-sm rounded-md border transition-colors whitespace-nowrap"
       :class="modelValue.length > 0 || open
         ? 'border-primary/50 text-primary bg-primary/10'
         : 'border-border text-textMuted hover:text-textMain bg-panel'"

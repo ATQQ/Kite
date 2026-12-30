@@ -148,7 +148,24 @@ assert.equal(normalizedConfig.group, 'none');
 assert.equal(normalizedConfig.layout, 'card');
 assert.equal(normalizedConfig.q, '');
 assert.deepEqual(normalizedConfig.tags, ['a']);
+assert.equal(normalizedConfig.workspace, '');
+assert.deepEqual(normalizedConfig.categories, ['cat_1']);
+assert.deepEqual(normalizedConfig.envs, ['prod']);
 assert.ok(!('sql' in normalizedConfig));
+
+const multiView = await api('/api/project-views', {
+  method: 'POST',
+  body: JSON.stringify({
+    name: 'Multi',
+    config: { workspace: 'ws_demo', categories: ['cat_1', 'default'], envs: ['prod', 'test'], tags: ['t1'], layout: 'list' },
+  }),
+});
+assert.equal(multiView.status, 200);
+const multiConfig: any = (await multiView.json() as any).view.config;
+assert.equal(multiConfig.workspace, 'ws_demo');
+assert.deepEqual(multiConfig.categories, ['cat_1', 'default']);
+assert.deepEqual(multiConfig.envs, ['prod', 'test']);
+assert.equal(multiConfig.layout, 'list');
 
 // --- name validation + 20-view cap -----------------------------------------
 assert.equal((await api('/api/project-views', { method: 'POST', body: JSON.stringify({ name: '   ' }) })).status, 400);

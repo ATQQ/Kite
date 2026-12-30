@@ -51,8 +51,11 @@ export interface Tag {
 export interface ProjectViewConfig {
   quickView: 'all' | 'pinned' | 'recent' | 'undeployed' | 'abnormal'
   q: string
+  workspace?: string
   category: string
+  categories?: string[]
   env: string
+  envs?: string[]
   tags: string[]
   sort: 'updated' | 'created' | 'name' | 'lastDeploy'
   group: 'none' | 'category' | 'env'
