@@ -4,9 +4,9 @@ layout: home
 hero:
   name: Kite
   text: 自动化项目部署工具
-  tagline: 安装一个 CLI，就能启动 Web 管理端、Server 代理后端和部署上传能力。
+  tagline: 复制下面的 prompt 发给 Agent。
   actions:
-    - theme: brand
+    - theme: alt
       text: 快速开始
       link: /guide/quick-start
 

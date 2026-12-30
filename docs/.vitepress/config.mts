@@ -32,6 +32,7 @@ export default defineConfig({
     outline: [2,3],
     nav: [
       { text: '快速开始', link: '/guide/quick-start' },
+      { text: 'Agent 接入', link: '/guide/agent' },
       { text: 'API', link: '/api' },
       { text: 'CLI', link: '/cli' },
       { text: '统计', link: '/stats' },
@@ -44,6 +45,7 @@ export default defineConfig({
         items: [
           { text: '项目介绍', link: '/' },
           { text: '快速开始', link: '/guide/quick-start' },
+          { text: 'Agent 接入', link: '/guide/agent' },
           { text: '部署流程', link: '/guide/deploy-flow' },
           { text: '源码开发', link: '/guide/source-dev' },
           { text: '使用统计', link: '/guide/telemetry' },

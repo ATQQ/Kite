@@ -19,7 +19,7 @@ CLI 包内置 **Web 管理端静态产物** 和 **Server 代理后端**，基于
 
 ### 1. 用户快速体验
 
-安装 CLI：
+把文档首页的 prompt 发给 Agent。Agent 安装 CLI 后运行 `kite prompt`。手工安装：
 
 ```bash
 npm install -g @kitecd/cli

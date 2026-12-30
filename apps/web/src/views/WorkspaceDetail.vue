@@ -59,7 +59,7 @@ function queryValue(key: string): string {
 
 const route = useRoute()
 const router = useRouter()
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const toast = useToast()
 const store = useWorkspaceStore()
 const projectStore = useProjectStore()
@@ -474,11 +474,33 @@ const maskedInitCommand = computed(() =>
   `kite workspace init --workspace ${workspaceId.value} --server ${serverBaseUrl.value} --token ${tokenInfo.value?.token ? 'wst_••••••••' : '<WORKSPACE_TOKEN>'}`,
 )
 
-const mcpCommand = computed(() => [
-  `kite auth set --workspace ${workspaceId.value} --token ${tokenInfo.value?.token || '<WORKSPACE_TOKEN>'}`,
-  'kite connect --agent cursor',
-  'kite connect --agent cursor --skill project',
-].join('\n'))
+function buildAgentPrompt(token: string) {
+  const id = workspaceId.value
+  const server = serverBaseUrl.value
+  if (locale.value === 'en-US') {
+    return [
+      'Connect this repository to Kite. If kite is missing, install @kitecd/cli. Then run kite prompt connect --lang en and use the values below. When finished, only tell me whether setup succeeded and whether a new chat is required.',
+      '',
+      `Workspace ID: ${id}`,
+      `Server URL: ${server}`,
+      `Workspace Token: ${token}`,
+    ].join('\n')
+  }
+  return [
+    '请把当前仓库接入 Kite。没有 kite 时先安装 @kitecd/cli。然后运行 kite prompt connect，并用下面的值完成接入。完成后只告诉我是否成功，以及是否需要新开对话。',
+    '',
+    `工作空间 ID：${id}`,
+    `服务地址：${server}`,
+    `Workspace Token：${token}`,
+  ].join('\n')
+}
+
+const agentPrompt = computed(() => buildAgentPrompt(tokenInfo.value?.token || '<WORKSPACE_TOKEN>'))
+const maskedAgentPrompt = computed(() => {
+  const token = tokenInfo.value?.token
+  if (!token) return agentPrompt.value
+  return agentPrompt.value.split(token).join('wst_••••••••')
+})
 
 function isUnlinkedTask(task: Task) {
   if (task.unlinked) return true
@@ -492,7 +514,7 @@ async function copyInitCommand() {
 }
 
 async function copyMcpCommand() {
-  await navigator.clipboard.writeText(mcpCommand.value)
+  await navigator.clipboard.writeText(agentPrompt.value)
   toast.success(t('workspace.mcpCopied'))
 }
 
@@ -1221,10 +1243,10 @@ onBeforeUnmount(() => {
           <div class="min-w-0 rounded-lg border border-border bg-panel p-5">
             <h2 class="text-sm font-semibold text-textMain">{{ t('workspace.mcpConnect') }}</h2>
             <p class="mt-2 text-xs text-textMuted">{{ t('workspace.mcpConnectHint') }}</p>
-            <pre class="mt-3 overflow-x-auto whitespace-pre rounded-md border border-border bg-base p-3 font-mono text-xs text-textMain">{{ mcpCommand }}</pre>
+            <pre class="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-base p-3 font-mono text-xs text-textMain">{{ maskedAgentPrompt }}</pre>
             <button class="mt-3 inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs text-textMain hover:border-primary/50" @click="copyMcpCommand">
               <Copy class="h-3.5 w-3.5" />
-              {{ t('workspace.copyInitCommand') }}
+              {{ t('workspace.copyPrompt') }}
             </button>
           </div>
 

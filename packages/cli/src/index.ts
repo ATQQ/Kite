@@ -21,6 +21,7 @@ import { getTelemetryStatus, setTelemetryEnabled, setTelemetryEndpoint, getDefau
 import { registerWorkspaceCommands, writeInstructionPacks } from './workspace.js';
 import { runMcpServer } from './mcp.js';
 import { connectAgent, installSkill, isConnectAgent } from './connect.js';
+import { printAgentPrompt } from './prompt.js';
 import { projectCommand } from './project-cmd.js';
 
 // @ts-ignore
@@ -1106,6 +1107,17 @@ cli.command('auth <action>', 'Store a platform token in the OS keychain')
     }
     setSecret('admin', options.token);
     console.log(chalk.green('Admin token stored in the OS keychain'));
+  });
+
+cli.command('prompt [topic]', 'Print instructions for an AI agent')
+  .option('--lang <lang>', 'zh or en', { default: 'zh' })
+  .action((topic: string | undefined, options: any) => {
+    try {
+      printAgentPrompt(topic, options.lang || 'zh');
+    } catch (error: any) {
+      console.error(chalk.red(error.message));
+      process.exit(1);
+    }
   });
 
 cli.command('mcp', 'Run the Kite workspace MCP server on stdio')

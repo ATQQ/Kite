@@ -31,6 +31,15 @@ CLI 会把持久化数据保存到 `~/.kite`：
 
 升级 CLI 包不会覆盖这些数据。
 
+把首页的 prompt 发给 Agent 后，Agent 运行 `kite prompt`。安装、部署和接入的步骤由这条命令打印：
+
+```bash
+kite prompt
+kite prompt setup
+kite prompt deploy
+kite prompt connect
+```
+
 ## 二、运行时参数
 
 内置服务使用 Node 标准 HTTP/FS/Child Process 能力实现，支持通过参数标记运行时：
@@ -761,21 +770,7 @@ kite doc revisions doc_xxxxxxxx --agent cursor --json
 
 ### 16.3 多 Agent 接入
 
-所有 Provider 共用同一个 Workspace Token。Token 存在本机系统密钥环（macOS Keychain、Windows Credential Manager），不写入仓库，也不写入 Agent 的 MCP 配置。
-
-```bash
-kite auth set --workspace ws_xxxxxxxx --token wst_xxxxxxxx
-kite connect --agent cursor
-kite connect --agent claude --scope global
-kite connect --agent cursor --skill project
-kite connect --agent claude --skill global
-```
-
-`kite connect` 会把 stdio MCP（`kite mcp`）写进对应 Agent 的配置。`--skill project` 更新项目 `AGENTS.md` 的受控手册；`--skill global` 把同一份手册装到该 Agent 的全局技能目录。
-
-Agent 优先调用 MCP：`task_create`、`task_inbox`、`task_claim`、`task_update`、`task_release`、`project_resolve`、`workspace_board`。没有 MCP 时仍可使用下面的 CLI。
-
-`kite task create --title "..."` 不传 `--requirement` 时会按当前目录的 git remote 对齐项目；没有 git 时任务记为无关联。`--no-git` 可强制无关联。
+用户把首页或工作空间详情页的 prompt 发给 Agent。Agent 运行 `kite prompt`，接入时运行 `kite prompt connect`。说明见 [Agent 接入](/guide/agent)。
 
 ### 16.4 项目基本信息
 
