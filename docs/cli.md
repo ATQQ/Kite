@@ -31,6 +31,15 @@ CLI 会把持久化数据保存到 `~/.kite`：
 
 升级 CLI 包不会覆盖这些数据。
 
+把首页的 prompt 发给 Agent 后，Agent 运行 `kite prompt`。安装、部署和接入的步骤由这条命令打印：
+
+```bash
+kite prompt
+kite prompt setup
+kite prompt deploy
+kite prompt connect
+```
+
 ## 二、运行时参数
 
 内置服务使用 Node 标准 HTTP/FS/Child Process 能力实现，支持通过参数标记运行时：
@@ -212,7 +221,7 @@ npm uninstall -g pm2
 
 ## 三、重置管理端密码
 
-管理端登录密码本质上是存储在 `~/.kite/kite.db` 中的 Admin Token。运行中的 `kite serve` 会在每次请求时读取该文件，因此修改后无需重启后端服务。
+管理端登录密码是当前 `kite serve` 服务使用的 `.env.local` 中的 `ADMIN_TOKEN`。运行中的 `kite serve`（前台或 `--pm2` 模式）会在请求校验时自动检测 `.env.local` 变更并热加载，因此重置后**无需重启服务**，旧 Token 会立即失效。
 
 交互式重置：
 
@@ -225,11 +234,14 @@ kite admin reset-password
 也可以非交互式执行：
 
 ```bash
-# 生成随机 Admin Token
+# 生成强随机 Admin Token（推荐）
 kite admin reset-password --random
 
 # 手动指定 Admin Token
 kite admin reset-password --password "your-new-admin-password"
+
+# 指定目标 .env.local 路径（默认自动定位当前目录或正在运行的 kite serve 的 .env.local）
+kite admin reset-password --random --env-file /path/to/.env.local
 ```
 
 也可以使用短命令别名：
@@ -238,7 +250,10 @@ kite admin reset-password --password "your-new-admin-password"
 kite reset-password --random
 ```
 
-重置后，用命令输出的新 Admin Token 重新登录 Web 管理端即可。
+> 说明：
+> - 该命令只修改 `.env.local` 中的 `ADMIN_TOKEN` 行，保留其余环境变量与注释；首次创建文件权限为 `0600`。
+> - 不再读写旧版 `~/.kite/kite.db.json`；如检测到该文件残留历史 `adminToken`，会打印提示但不改动原文件。
+> - 重置后直接用新 `ADMIN_TOKEN` 重新登录 Web 管理端即可；若本机同时使用 `kite doctor` / `kite list` 等命令连接该服务，请再执行 `kite auth set --token <新Token>` 同步系统钥匙串。
 
 ## 四、打包验证 (kite build)
 
@@ -759,23 +774,11 @@ kite doc revisions doc_xxxxxxxx --agent cursor --json
 
 `kite doc push` 对已拉取文档会根据 `doc_xxx-title.md` 文件名自动识别文档 ID；也可以显式传 `--doc <id>`。文档版本冲突会返回退出码 `1` 并打印 `409` 错误，不会静默覆盖。
 
-### 16.3 多 Agent 接入
+### 16.3 多 Agent 接入（内置 MCP）
 
-所有 Provider 共用同一个 Workspace Token。Token 存在本机系统密钥环（macOS Keychain、Windows Credential Manager），不写入仓库，也不写入 Agent 的 MCP 配置。
+`kite mcp` 已直接内置在 `@kitecd/cli` 中，安装 CLI 即可使用，无需单独安装或发布额外的 MCP 包。
 
-```bash
-kite auth set --workspace ws_xxxxxxxx --token wst_xxxxxxxx
-kite connect --agent cursor
-kite connect --agent claude --scope global
-kite connect --agent cursor --skill project
-kite connect --agent claude --skill global
-```
-
-`kite connect` 会把 stdio MCP（`kite mcp`）写进对应 Agent 的配置。`--skill project` 更新项目 `AGENTS.md` 的受控手册；`--skill global` 把同一份手册装到该 Agent 的全局技能目录。
-
-Agent 优先调用 MCP：`task_create`、`task_inbox`、`task_claim`、`task_update`、`task_release`、`project_resolve`、`workspace_board`。没有 MCP 时仍可使用下面的 CLI。
-
-`kite task create --title "..."` 不传 `--requirement` 时会按当前目录的 git remote 对齐项目；没有 git 时任务记为无关联。`--no-git` 可强制无关联。
+用户把首页或工作空间详情页的 prompt 发给 Agent 即可完成接入；Agent 运行 `kite prompt`（或 `kite prompt connect`）获取完整步骤。完整流程与 8 个 MCP 工具清单见 [Agent 接入](/guide/agent)。
 
 ### 16.4 项目基本信息
 

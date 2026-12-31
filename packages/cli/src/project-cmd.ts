@@ -19,9 +19,20 @@ async function request(options: Options, suffix: string, init: RequestInit = {})
     Authorization: `Bearer ${token}`,
     ...(init.body ? { 'Content-Type': 'application/json' } : {}),
   };
-  const res = await fetch(`${serverUrl}${suffix}`, { ...init, headers });
+  let res: Response;
+  try {
+    res = await fetch(`${serverUrl}${suffix}`, { ...init, headers });
+  } catch (err: any) {
+    throw new Error(`无法连接 Kite 服务 (${serverUrl})：${err?.message || 'network error'}。请确认服务已启动或更新 \`kite config:set serverUrl <url> --global\``);
+  }
   const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
+  let data: any = null;
+  if (text) {
+    try { data = JSON.parse(text); } catch { data = { error: text }; }
+  }
+  if (res.status === 401) {
+    throw new Error('Admin Token 校验失败（401）。请用 `kite serve` 输出的 Admin Token 执行 `kite auth set --token <ADMIN_TOKEN>`，或通过 `--token` 指定。');
+  }
   if (!res.ok) throw new Error(data?.error || `HTTP ${res.status}`);
   return data;
 }

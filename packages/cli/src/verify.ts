@@ -94,7 +94,7 @@ export async function runVerify(options: VerifyOptions = {}): Promise<void> {
 
       const cliToken = getSecret(projectAccount(id));
       if (!cliToken) {
-        subIssues.push(chalk.yellow('no project token in the OS keychain (run `kite config:set token`)'));
+        subIssues.push(chalk.yellow('no project token in the OS keychain (run `kite config:set token <token>` in the project directory)'));
         result.warnings++;
       } else if (dbToken && cliToken !== dbToken) {
         subIssues.push(chalk.yellow('project token differs from DB token (push will hit auth error)'));
@@ -143,16 +143,17 @@ export async function runVerify(options: VerifyOptions = {}): Promise<void> {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), timeoutMs);
         try {
-          const resp = await fetch(url, { signal: ctrl.signal });
-          if (resp.status < 500) {
-            console.log(`  ${chalk.green('✓')} ${url} -> ${resp.status}`);
+          const healthUrl = `${url}/api/health`;
+          const resp = await fetch(healthUrl, { signal: ctrl.signal });
+          if (resp.ok) {
+            console.log(`  ${chalk.green('✓')} ${healthUrl} -> ${resp.status}`);
           } else {
-            console.log(`  ${chalk.yellow('!')} ${url} -> ${resp.status}`);
+            console.log(`  ${chalk.yellow('!')} ${healthUrl} -> ${resp.status}`);
             result.warnings++;
           }
         } catch (err: any) {
-          console.log(`  ${chalk.red('✗')} ${url} -> ${err.message}`);
-          console.log(chalk.gray('     Tip: run `kite serve` on the target machine first.'));
+          console.log(`  ${chalk.red('✗')} ${url}/api/health -> ${err.message}`);
+          console.log(chalk.gray('     Tip: run `kite serve` on the target machine first, or update `kite config:set serverUrl <url> --global`.'));
           result.failures++;
         } finally {
           clearTimeout(timer);

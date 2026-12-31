@@ -2,7 +2,7 @@
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
-import { Rocket, LogIn, Github, Scale, Star } from 'lucide-vue-next'
+import { Rocket, LogIn, Github, Scale, Star, Eye, EyeOff } from 'lucide-vue-next'
 import { useProjectStore } from '../store/project'
 import { GITHUB_URL, LICENSE_NAME } from '../constants'
 import { useGithubStars, formatStars } from '../composables/useGithubStars'
@@ -11,6 +11,7 @@ const { t } = useI18n()
 const router = useRouter()
 const projectStore = useProjectStore()
 const token = ref('')
+const showToken = ref(false)
 const isLoading = ref(false)
 const errorMsg = ref('')
 const { stars } = useGithubStars()
@@ -63,13 +64,26 @@ const handleLogin = async () => {
         <form @submit.prevent="handleLogin" class="space-y-5">
           <div>
             <label class="block text-sm font-medium text-textMuted mb-2">{{ t('auth.adminTokenLabel') }}</label>
-            <input
-              v-model="token"
-              type="password"
-              :placeholder="t('auth.adminTokenPlaceholder')"
-              class="w-full bg-base border border-border rounded-lg px-4 py-3 text-textMain font-mono text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/50 transition-all placeholder:text-textMuted/50 placeholder:font-sans"
-              :class="{'border-danger focus:border-danger focus:ring-danger/50': errorMsg}"
-            />
+            <div class="relative">
+              <input
+                v-model="token"
+                :type="showToken ? 'text' : 'password'"
+                autofocus
+                autocomplete="current-password"
+                :placeholder="t('auth.adminTokenPlaceholder')"
+                class="w-full bg-base border border-border rounded-lg pl-4 pr-11 py-3 text-textMain font-mono text-sm focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/50 transition-all placeholder:text-textMuted/50 placeholder:font-sans"
+                :class="{'border-danger focus:border-danger focus:ring-danger/50': errorMsg}"
+              />
+              <button
+                type="button"
+                @click="showToken = !showToken"
+                class="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-textMuted hover:text-textMain dark:hover:bg-white/5 hover:bg-black/5 transition-colors"
+                :aria-label="showToken ? t('project.detail.hideToken') : t('project.detail.showToken')"
+              >
+                <EyeOff v-if="showToken" class="w-4 h-4" />
+                <Eye v-else class="w-4 h-4" />
+              </button>
+            </div>
             <p v-if="errorMsg" class="text-danger text-xs mt-2 flex items-center">
               {{ errorMsg }}
             </p>

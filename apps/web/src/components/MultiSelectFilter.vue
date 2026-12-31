@@ -34,9 +34,10 @@ const triggerText = computed(() => {
   if (props.modelValue.length === 0) return props.emptyLabel || props.label
   if (props.modelValue.length === 1) {
     const opt = props.options.find((item) => item.value === props.modelValue[0])
-    return opt?.label || props.modelValue[0]
+    const selected = opt?.label || props.modelValue[0]
+    return props.label ? `${props.label} · ${selected}` : selected
   }
-  return `${props.label} · ${props.modelValue.length}`
+  return props.label
 })
 
 function toggleOpen() {
@@ -61,15 +62,27 @@ function onDocumentPointerDown(e: MouseEvent) {
   open.value = false
 }
 
-onMounted(() => window.addEventListener('mousedown', onDocumentPointerDown))
-onBeforeUnmount(() => window.removeEventListener('mousedown', onDocumentPointerDown))
+function onDocumentKeydown(e: KeyboardEvent) {
+  if (open.value && e.key === 'Escape') {
+    open.value = false
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('mousedown', onDocumentPointerDown)
+  window.addEventListener('keydown', onDocumentKeydown)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('mousedown', onDocumentPointerDown)
+  window.removeEventListener('keydown', onDocumentKeydown)
+})
 </script>
 
 <template>
   <div ref="rootEl" class="relative shrink-0">
     <button
       type="button"
-      class="inline-flex items-center gap-1.5 max-w-[11rem] px-2.5 py-2 text-sm rounded-md border transition-colors"
+      class="inline-flex items-center gap-1.5 max-w-[14rem] px-2.5 py-2 text-sm rounded-md border transition-colors whitespace-nowrap"
       :class="modelValue.length > 0 || open
         ? 'border-primary/50 text-primary bg-primary/10'
         : 'border-border text-textMuted hover:text-textMain bg-panel'"
@@ -79,14 +92,14 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', onDocumentPointerD
     >
       <span class="truncate">{{ triggerText }}</span>
       <span
-        v-if="modelValue.length > 0"
-        class="inline-flex items-center justify-center min-w-[1rem] h-4 px-1 rounded-full bg-primary text-white text-[10px]"
+        v-if="modelValue.length > 1"
+        class="inline-flex items-center justify-center min-w-[1.125rem] h-4 px-1 rounded-full bg-primary text-white text-[10px] font-medium tabular-nums"
       >{{ modelValue.length }}</span>
-      <ChevronDown class="w-3.5 h-3.5 shrink-0 opacity-70" :class="open ? 'rotate-180' : ''" />
+      <ChevronDown class="w-3.5 h-3.5 shrink-0 opacity-70 transition-transform" :class="open ? 'rotate-180' : ''" />
     </button>
     <div
       v-if="open"
-      class="absolute left-0 top-full mt-1 z-50 w-56 max-h-64 overflow-auto bg-panel border border-border rounded-lg shadow-2xl py-1"
+      class="absolute left-0 top-full mt-1 z-50 w-56 max-w-[calc(100vw-2rem)] max-h-64 overflow-auto bg-panel border border-border rounded-lg shadow-2xl py-1"
       role="listbox"
       :aria-label="ariaLabel || label"
       @click.stop
@@ -105,12 +118,12 @@ onBeforeUnmount(() => window.removeEventListener('mousedown', onDocumentPointerD
         :key="opt.value"
         type="button"
         role="option"
-        class="flex items-center w-full px-3 py-1.5 text-sm text-left hover:bg-white/5 transition-colors"
+        class="flex items-center w-full px-3 py-1.5 text-sm text-left dark:hover:bg-white/5 hover:bg-black/5 transition-colors"
         :aria-selected="selectedSet.has(opt.value)"
         @click="toggleValue(opt.value)"
       >
         <span
-          class="mr-2 inline-flex h-3.5 w-3.5 items-center justify-center rounded border"
+          class="mr-2 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border"
           :class="selectedSet.has(opt.value) ? 'border-primary bg-primary text-white' : 'border-border'"
         >
           <span v-if="selectedSet.has(opt.value)" class="text-[9px] leading-none">✓</span>

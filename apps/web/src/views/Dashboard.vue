@@ -123,7 +123,7 @@ function pctText(n: number): string {
 
 <template>
   <div class="space-y-6 max-w-7xl mx-auto">
-    <div class="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 mb-8">
+    <div class="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 mb-6">
       <h1 class="text-2xl font-bold text-textMain tracking-tight">{{ t('dashboard.pageTitle') }}</h1>
       <div class="text-sm text-textMuted bg-panel px-3 py-1 rounded-full border border-border self-start sm:self-auto">
         {{ t('dashboard.currentVersion', { version: APP_VERSION }) }}
@@ -167,7 +167,7 @@ function pctText(n: number): string {
         </div>
       </div>
       <div v-if="!sysRes" class="text-sm text-textMuted py-6 text-center">{{ t('dashboard.loading') }}</div>
-      <div v-else class="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+      <div v-else class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
         <!-- 整机 CPU -->
         <div class="bg-base border border-border rounded-lg p-3">
           <div class="flex items-center justify-between text-xs text-textMuted">

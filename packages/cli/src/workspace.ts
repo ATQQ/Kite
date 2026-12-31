@@ -63,10 +63,19 @@ async function requestJson(serverUrl: string, token: string, suffix: string, ini
     ...(init.body ? { 'Content-Type': 'application/json' } : {}),
     ...(init.headers as Record<string, string> | undefined),
   };
-  const res = await fetch(apiUrl(serverUrl, suffix), { ...init, headers });
+  let res: Response;
+  try {
+    res = await fetch(apiUrl(serverUrl, suffix), { ...init, headers });
+  } catch (err: any) {
+    throw new Error(`无法连接 Kite 服务 (${serverUrl})：${err?.message || 'network error'}。请确认服务已启动或检查 serverUrl 配置。`);
+  }
   const data = await readJson(res);
   if (!res.ok) {
-    const error = new Error(data?.error || data?.message || `HTTP ${res.status}`) as Error & { status?: number; data?: any };
+    const baseMsg = data?.error || data?.message || `HTTP ${res.status}`;
+    const msg = res.status === 401
+      ? `${baseMsg}（Token 无效或已轮换，请重新运行 \`kite workspace init\` 或 \`kite auth set --workspace <id> --token <token>\`）`
+      : baseMsg;
+    const error = new Error(msg) as Error & { status?: number; data?: any };
     error.status = res.status;
     error.data = data;
     throw error;

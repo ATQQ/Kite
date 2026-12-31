@@ -11,8 +11,11 @@ const MAX_SAVED_VIEWS = 20;
 type ProjectViewConfig = {
   quickView: string;
   q: string;
+  workspace: string;
   category: string;
+  categories: string[];
   env: string;
+  envs: string[];
   tags: string[];
   sort: string;
   group: string;
@@ -31,8 +34,11 @@ type SavedViewRow = {
 const DEFAULT_VIEW_CONFIG: ProjectViewConfig = {
   quickView: 'all',
   q: '',
+  workspace: '',
   category: 'all',
+  categories: [],
   env: 'all',
+  envs: [],
   tags: [],
   sort: 'updated',
   group: 'none',
@@ -46,6 +52,15 @@ function cleanString(input: unknown, fallback: string, maxLength = 64): string {
   return value.slice(0, maxLength);
 }
 
+function cleanIdList(input: unknown): string[] {
+  if (!Array.isArray(input)) return [];
+  return Array.from(new Set(input
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .slice(0, 50)));
+}
+
 function normalizeViewConfig(input: unknown): ProjectViewConfig {
   const raw = input && typeof input === 'object' && !Array.isArray(input)
     ? input as Record<string, unknown>
@@ -54,19 +69,24 @@ function normalizeViewConfig(input: unknown): ProjectViewConfig {
   const sort = cleanString(raw.sort, DEFAULT_VIEW_CONFIG.sort, 20);
   const group = cleanString(raw.group, DEFAULT_VIEW_CONFIG.group, 20);
   const layout = cleanString(raw.layout, DEFAULT_VIEW_CONFIG.layout, 20);
-  const tags = Array.isArray(raw.tags)
-    ? Array.from(new Set(raw.tags
-      .filter((tag): tag is string => typeof tag === 'string')
-      .map((tag) => tag.trim())
-      .filter(Boolean)
-      .slice(0, 50)))
-    : [];
+  const tags = cleanIdList(raw.tags);
+  const category = cleanString(raw.category, DEFAULT_VIEW_CONFIG.category);
+  const env = cleanString(raw.env, DEFAULT_VIEW_CONFIG.env);
+  const categories = Array.isArray(raw.categories)
+    ? cleanIdList(raw.categories)
+    : (category !== 'all' ? [category] : []);
+  const envs = Array.isArray(raw.envs)
+    ? cleanIdList(raw.envs)
+    : (env !== 'all' ? [env] : []);
 
   return {
     quickView: QUICK_VIEWS.has(quickView) ? quickView : DEFAULT_VIEW_CONFIG.quickView,
     q: cleanString(raw.q, '', 64),
-    category: cleanString(raw.category, DEFAULT_VIEW_CONFIG.category),
-    env: cleanString(raw.env, DEFAULT_VIEW_CONFIG.env),
+    workspace: typeof raw.workspace === 'string' ? raw.workspace.trim().slice(0, 64) : '',
+    category: categories[0] || 'all',
+    categories,
+    env: envs[0] || 'all',
+    envs,
     tags,
     sort: SORT_VALUES.has(sort) ? sort : DEFAULT_VIEW_CONFIG.sort,
     group: GROUP_VALUES.has(group) ? group : DEFAULT_VIEW_CONFIG.group,

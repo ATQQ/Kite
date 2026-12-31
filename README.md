@@ -5,7 +5,7 @@
 <h1 align="center">Kite - 自动化项目部署工具</h1>
 
 这是一个“安装 CLI 即可体验”的云原生自动化部署工具。
-CLI 包内置 **Web 管理端静态产物** 和 **Server 代理后端**，基于 HTTP + Token 完成资源上传、目标目录解压和部署命令执行。
+CLI 包内置 **Web 管理端静态产物**、**Server 代理后端** 与 **工作空间 MCP 服务（`kite mcp`）**，安装 `@kitecd/cli` 即可直接体验，无需单独安装额外包。基于 HTTP + Token 完成资源上传、目标目录解压与部署命令执行。
 
 ## 📦 架构概览
 
@@ -19,7 +19,7 @@ CLI 包内置 **Web 管理端静态产物** 和 **Server 代理后端**，基于
 
 ### 1. 用户快速体验
 
-安装 CLI：
+把文档首页的 prompt 直接发给你的 Agent，安装、启动、部署与工作空间 MCP 接入都可以交给它完成（Agent 会运行 `kite prompt` 获取完整步骤）。手工安装：
 
 ```bash
 npm install -g @kitecd/cli

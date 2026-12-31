@@ -3,13 +3,11 @@ import path from 'path';
 import fs from 'fs';
 import ora from 'ora';
 import chalk from 'chalk';
-import readline from 'readline/promises';
-import { stdin as input, stdout as output } from 'process';
 import { packProject, type PackResult } from './pack.js';
 import { uploadZip } from './upload.js';
-import { getConfigPath, getKiteHome, maskToken, randomToken, readGlobalConfig, readLocalEnv, setGlobalConfig, writeLocalEnvValue, listProjectEnvs, resolveProjectConfig, envTokenKey, type ResolvedProjectConfig } from './home.js';
+import { getConfigPath, getKiteHome, maskToken, readGlobalConfig, readLocalEnv, setGlobalConfig, writeLocalEnvValue, listProjectEnvs, resolveProjectConfig, envTokenKey, type ResolvedProjectConfig } from './home.js';
 import { getSecret, migrateAllLegacySecrets, projectAccount, setSecret, workspaceAccount } from './credentials.js';
-import { LocalStore } from './local-store.js';
+import { printResetPasswordResult, runResetPassword } from './reset-password.js';
 import { startServe } from './serve.js';
 import { parseIgnoreOption } from './ignore.js';
 import { runExport } from './export.js';
@@ -21,6 +19,7 @@ import { getTelemetryStatus, setTelemetryEnabled, setTelemetryEndpoint, getDefau
 import { registerWorkspaceCommands, writeInstructionPacks } from './workspace.js';
 import { runMcpServer } from './mcp.js';
 import { connectAgent, installSkill, isConnectAgent } from './connect.js';
+import { printAgentPrompt } from './prompt.js';
 import { projectCommand } from './project-cmd.js';
 
 // @ts-ignore
@@ -227,53 +226,24 @@ cli.command('home', 'Print Kite home directory')
     console.log(getKiteHome());
   });
 
-const askAdminToken = async () => {
-  if (!process.stdin.isTTY) {
-    return randomToken('admin');
-  }
-
-  const rl = readline.createInterface({ input, output });
-  const mode = (await rl.question('Reset admin password with random token or manual input? (random/manual) ')).trim().toLowerCase();
-  if (mode === 'manual') {
-    const manualToken = (await rl.question('Enter new admin password/token: ')).trim();
-    rl.close();
-    if (!manualToken) {
-      throw new Error('Admin password/token cannot be empty.');
-    }
-    return manualToken;
-  }
-
-  rl.close();
-  return randomToken('admin');
-};
-
 const resetAdminPassword = async (options: any) => {
   try {
-    const nextToken = options.password
-      ? String(options.password)
-      : options.random
-        ? randomToken('admin')
-        : await askAdminToken();
-
-    if (!nextToken) {
-      throw new Error('Admin password/token cannot be empty.');
-    }
-
-    const store = new LocalStore();
-    store.updateAdminToken(nextToken);
-    console.log(chalk.green('Admin password/token has been reset.'));
-    console.log(chalk.gray(`Data home: ${store.home}`));
-    console.log(chalk.yellow(`New admin password/token: ${nextToken}`));
-    console.log(chalk.gray('Running `kite serve` instances read this file on each request, so restart is not required.'));
+    const result = await runResetPassword({
+      random: Boolean(options.random),
+      password: options.password !== undefined ? String(options.password) : undefined,
+      envFile: options.envFile,
+    });
+    printResetPasswordResult(result);
   } catch (error: any) {
-    console.error(chalk.red(`Failed to reset admin password/token: ${error.message}`));
+    console.error(chalk.red(`Failed to reset ADMIN_TOKEN: ${error.message}`));
     process.exit(1);
   }
 };
 
 cli.command('admin <action>', 'Admin operations')
-  .option('--random', 'Generate a random admin password/token')
-  .option('--password <password>', 'Set admin password/token manually')
+  .option('--random', 'Generate a strong random ADMIN_TOKEN')
+  .option('--password <password>', 'Set ADMIN_TOKEN manually')
+  .option('--env-file <path>', 'Target .env.local file path (defaults to current serve .env.local)')
   .action(async (action: string, options: any) => {
     if (action !== 'reset-password') {
       console.error(chalk.red(`Unknown admin action: ${action}`));
@@ -283,9 +253,10 @@ cli.command('admin <action>', 'Admin operations')
     await resetAdminPassword(options);
   });
 
-cli.command('reset-password', 'Reset Web admin password without restarting Kite server')
-  .option('--random', 'Generate a random admin password/token')
-  .option('--password <password>', 'Set admin password/token manually')
+cli.command('reset-password', 'Reset Kite server ADMIN_TOKEN in .env.local (hot-reloaded without restart)')
+  .option('--random', 'Generate a strong random ADMIN_TOKEN')
+  .option('--password <password>', 'Set ADMIN_TOKEN manually')
+  .option('--env-file <path>', 'Target .env.local file path (defaults to current serve .env.local)')
   .action(resetAdminPassword);
 
 const askEnvironment = async (envs: ResolvedProjectConfig[]): Promise<string | undefined> => {
@@ -369,7 +340,7 @@ const askTokenStore = async (): Promise<string> => {
   if (!process.stdin.isTTY) return 'none';
 
   const options = [
-    { value: 'global' as const, label: 'Global config', desc: '~/.kite/config.json' },
+    { value: 'global' as const, label: 'OS keychain', desc: 'macOS Keychain / Windows Credential Manager' },
     { value: 'local' as const, label: 'Local .env.local', desc: 'current project directory' },
     { value: 'none' as const, label: "Don't save", desc: 'save manually later' },
   ];
@@ -1106,6 +1077,17 @@ cli.command('auth <action>', 'Store a platform token in the OS keychain')
     }
     setSecret('admin', options.token);
     console.log(chalk.green('Admin token stored in the OS keychain'));
+  });
+
+cli.command('prompt [topic]', 'Print instructions for an AI agent')
+  .option('--lang <lang>', 'zh or en', { default: 'zh' })
+  .action((topic: string | undefined, options: any) => {
+    try {
+      printAgentPrompt(topic, options.lang || 'zh');
+    } catch (error: any) {
+      console.error(chalk.red(error.message));
+      process.exit(1);
+    }
   });
 
 cli.command('mcp', 'Run the Kite workspace MCP server on stdio')

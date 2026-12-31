@@ -1,10 +1,11 @@
 import { Elysia, t } from 'elysia';
 import { db } from '../db/index.js';
 import fs from 'node:fs/promises';
-import path from 'node:path';
 import { writeAudit, diffFields } from '../lib/audit.js';
 import { sendTestWebhook } from '../lib/webhook.js';
 import {
+  getAdminTokenEnvPath,
+  syncAdminTokenEnvCache,
   verifyAdminToken,
   verifyAdminTokenValue,
   validateAdminTokenStrength,
@@ -114,18 +115,22 @@ export const settingsRoutes = new Elysia()
       return { error: `新 Token 强度不足：${strength.reason}` };
     }
     // Update .env.local
-    const envPath = path.join(process.cwd(), '.env.local');
+    const envPath = getAdminTokenEnvPath();
     let envContent = '';
+    let existed = true;
     try {
       envContent = await fs.readFile(envPath, 'utf-8');
     } catch {
       envContent = '';
+      existed = false;
     }
-    const lines = envContent.split('\n').filter(l => !l.startsWith('ADMIN_TOKEN='));
-    lines.push(`ADMIN_TOKEN=${newToken}`);
-    await fs.writeFile(envPath, lines.join('\n') + '\n');
-    // Update runtime env
-    process.env.ADMIN_TOKEN = newToken;
+    const rawLines = envContent ? envContent.split(/\r?\n/) : [];
+    while (rawLines.length > 0 && rawLines[rawLines.length - 1] === '') rawLines.pop();
+    const filtered = rawLines.filter((line) => !/^\s*(?:export\s+)?ADMIN_TOKEN\s*=/.test(line));
+    filtered.push(`ADMIN_TOKEN=${newToken}`);
+    await fs.writeFile(envPath, `${filtered.join('\n')}\n`, existed ? undefined : { mode: 0o600 });
+    // Update runtime env & cache
+    syncAdminTokenEnvCache(newToken, envPath);
     await writeAudit({ headers }, {
       action: 'admin_token.change',
       targetType: 'admin_token',

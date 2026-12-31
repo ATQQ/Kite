@@ -5,6 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createClient } from '@libsql/client';
 import AdmZip from 'adm-zip';
+import {
+  classifySecurityResult,
+  collectLegacyMigration,
+  decodeMacBundleRaw,
+} from '../src/credentials.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cliEntry = path.join(here, '../src/index.ts');
@@ -338,5 +343,71 @@ describe('CLI token writes', () => {
     assertNoTokenInFile(path.join(home, 'config.json'), 'kt_imported');
     assertNoTokenInFile(path.join(home, 'config.json'), 'kt_old_config');
     expect(fs.existsSync(path.join(cwd, '.env.local'))).toBe(false);
+  });
+});
+
+describe('macOS keychain bundle helpers & CLI diagnostics', () => {
+  it('decodes plain JSON and hex-encoded UTF-8 bundle payloads', () => {
+    expect(decodeMacBundleRaw('{"admin":"tok_1","workspace:ws_1":"wst_1"}')).toEqual({
+      admin: 'tok_1',
+      'workspace:ws_1': 'wst_1',
+    });
+
+    const utf8Json = JSON.stringify({ 'project:前端': 'kt_中文_123' });
+    const hex = Buffer.from(utf8Json, 'utf8').toString('hex');
+    expect(decodeMacBundleRaw(hex)).toEqual({ 'project:前端': 'kt_中文_123' });
+
+    expect(decodeMacBundleRaw('not-json')).toBeNull();
+    expect(decodeMacBundleRaw('[]')).toBeNull();
+  });
+
+  it('distinguishes errSecItemNotFound from locked, canceled and timeout errors', () => {
+    expect(classifySecurityResult({ status: 0, stdout: 'secret\n', stderr: '', error: undefined })).toEqual({
+      status: 'ok',
+      value: 'secret',
+    });
+    expect(classifySecurityResult({ status: 44, stdout: '', stderr: 'The specified item could not be found in the keychain.', error: undefined })).toEqual({
+      status: 'not_found',
+    });
+    const locked = classifySecurityResult({ status: 36, stdout: '', stderr: 'User interaction is not allowed.', error: undefined });
+    expect(locked.status).toBe('error');
+    const canceled = classifySecurityResult({ status: 128, stdout: '', stderr: 'User canceled the operation.', error: undefined });
+    expect(canceled.status).toBe('error');
+    const timeoutErr = Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' });
+    const timedOut = classifySecurityResult({ status: null, stdout: '', stderr: '', error: timeoutErr });
+    expect(timedOut.status).toBe('error');
+  });
+
+  it('migrates readable legacy items and reports unreadable ones without blocking', () => {
+    const access = new Map<string, string[]>([
+      ['admin', ['/usr/bin/security']],
+      ['workspace:ws_old', ['/opt/old-node/bin/node']],
+      ['bundle', ['/usr/bin/security']],
+    ]);
+    const { migrated, skipped } = collectLegacyMigration(access, (account) => {
+      if (account === 'admin') return 'admin_ok';
+      return null;
+    });
+    expect(migrated).toEqual({ admin: 'admin_ok' });
+    expect(skipped).toEqual(['workspace:ws_old']);
+  });
+
+  it('prints actionable hint on doctor 401 admin token mismatch', async () => {
+    const home = tempHome();
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'kite-cli-doctor-401-'));
+    homes.push(cwd);
+    const serverUrl = listen((request) => {
+      const url = new URL(request.url);
+      if (url.pathname === '/api/health') {
+        return Response.json({ status: 'ok', uptime: 1, version: 'test' });
+      }
+      return Response.json({ error: 'Unauthorized' }, { status: 401 });
+    });
+    writeConfig(home, { serverUrl });
+    fs.writeFileSync(path.join(home, 'credentials.json'), JSON.stringify({ admin: 'wrong_admin' }), { mode: 0o600 });
+
+    const result = await runCli(['doctor', '--server', serverUrl], { cwd, home });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toContain('kite auth set --token');
   });
 });

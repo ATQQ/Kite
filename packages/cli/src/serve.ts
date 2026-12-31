@@ -2,7 +2,15 @@ import { spawn, spawnSync } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import chalk from 'chalk';
-import { randomToken, readLocalEnv, writeLocalEnvValue, ensureKiteHome, getKiteHome } from './home.js';
+import {
+  clearServeState,
+  ensureKiteHome,
+  getKiteHome,
+  randomToken,
+  readEnvFileValue,
+  writeEnvFileValue,
+  writeServeState,
+} from './home.js';
 import { getTelemetryStatus, reportServeStartup } from './telemetry.js';
 
 const TELEMETRY_DOCS_URL = 'https://docs.kite.sugarat.top/guide/telemetry';
@@ -72,7 +80,7 @@ function detectRuntime(preferred?: string): { name: string; version: string } {
   }) as never;
 }
 
-function isWeakAdminToken(token: string): { weak: boolean; reason?: string } {
+export function isWeakAdminToken(token: string): { weak: boolean; reason?: string } {
   if (typeof token !== 'string') return { weak: true, reason: 'token 必须是字符串' };
   if (token.length < 24) return { weak: true, reason: '长度不足 24' };
   if (!/[A-Za-z]/.test(token) || !/[0-9]/.test(token)) return { weak: true, reason: '需同时包含字母和数字' };
@@ -80,35 +88,23 @@ function isWeakAdminToken(token: string): { weak: boolean; reason?: string } {
   return { weak: false };
 }
 
-function ensureAdminToken(): string {
-  const localEnv = readLocalEnv();
-  if (localEnv.KITE_DEPLOY_TOKEN) {
-    // Use existing token from .env.local
-    // But we need ADMIN_TOKEN specifically
-  }
-
-  // Check if ADMIN_TOKEN already exists in .env.local
-  const envPath = path.join(process.cwd(), '.env.local');
-  if (fs.existsSync(envPath)) {
-    const content = fs.readFileSync(envPath, 'utf-8');
-    const match = content.match(/^ADMIN_TOKEN=(.+)$/m);
-    if (match) {
-      const existing = match[1].replace(/^['"]|['"]$/g, '');
-      const check = isWeakAdminToken(existing);
-      if (check.weak) {
-        console.warn(chalk.yellow(`[warn] 当前 ADMIN_TOKEN 强度不足（${check.reason}），建议执行 kite rotate-token 或在 .env.local 中替换为长度 ≥ 24 且包含字母和数字、去重字符 ≥ 8 的随机字符串。`));
-      }
-      return existing;
+function ensureAdminToken(): { token: string; envFile: string } {
+  const envFile = path.join(process.cwd(), '.env.local');
+  const existing = readEnvFileValue(envFile, 'ADMIN_TOKEN');
+  if (existing) {
+    const check = isWeakAdminToken(existing);
+    if (check.weak) {
+      console.warn(chalk.yellow(`[warn] 当前 ADMIN_TOKEN 强度不足（${check.reason}），建议执行 kite reset-password --random 或在 .env.local 中替换为长度 ≥ 24 且包含字母和数字、去重字符 ≥ 8 的随机字符串。`));
     }
+    return { token: existing, envFile };
   }
 
-  // Generate a new admin token
   const token = randomToken('admin');
-  writeLocalEnvValue('ADMIN_TOKEN' as any, token);
-  return token;
+  writeEnvFileValue(envFile, 'ADMIN_TOKEN', token);
+  return { token, envFile };
 }
 
-function buildServerEnv(options: ServeOptions, adminToken: string): Record<string, string> {
+function buildServerEnv(options: ServeOptions, adminToken: string, envFile: string): Record<string, string> {
   const cliPkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url).pathname, 'utf-8'));
 
   const env: Record<string, string> = {
@@ -116,6 +112,7 @@ function buildServerEnv(options: ServeOptions, adminToken: string): Record<strin
     PORT: String(options.port),
     HOST: options.host,
     ADMIN_TOKEN: adminToken,
+    KITE_ENV_FILE: envFile,
     KITE_WEB_DIR: getWebDirPath(),
     KITE_DB_DIR: getKiteHome(),
     KITE_SERVER_VERSION: cliPkg.version || '1.0.0',
@@ -180,14 +177,27 @@ function startForeground(options: ServeOptions, env: Record<string, string>, run
     cwd: process.cwd(),
   });
 
+  writeServeState({
+    cwd: process.cwd(),
+    envFile: env.KITE_ENV_FILE,
+    host: options.host,
+    port: options.port,
+    base: env.KITE_BASE || undefined,
+    mode: 'foreground',
+    pid: child.pid,
+    updatedAt: new Date().toISOString(),
+  });
+
   let shuttingDown = false;
 
   child.on('error', (err) => {
+    clearServeState(child.pid);
     console.error(chalk.red(`Failed to start server: ${err.message}`));
     process.exit(1);
   });
 
   child.on('exit', (code, signal) => {
+    clearServeState(child.pid);
     if (!shuttingDown) {
       shuttingDown = true;
       if (signal) {
@@ -273,6 +283,16 @@ function startPm2(options: ServeOptions, env: Record<string, string>, runtime: {
     process.exit(1);
   }
 
+  writeServeState({
+    cwd: process.cwd(),
+    envFile: env.KITE_ENV_FILE,
+    host: options.host,
+    port: options.port,
+    base: env.KITE_BASE || undefined,
+    mode: 'pm2',
+    updatedAt: new Date().toISOString(),
+  });
+
   console.log();
   console.log(chalk.green('Kite Server started with pm2!'));
   console.log(chalk.gray(`  Name: kite-server`));
@@ -298,6 +318,7 @@ function stopPm2(): void {
     console.error(chalk.red(`Failed to stop pm2: ${result.error.message}`));
     process.exit(1);
   }
+  clearServeState();
   console.log(chalk.green('Kite Server stopped.'));
 }
 
@@ -310,8 +331,8 @@ export async function startServe(options: ServeOptions): Promise<void> {
 
   const runtime = detectRuntime(options.runtime);
 
-  const adminToken = ensureAdminToken();
-  const env = buildServerEnv(options, adminToken);
+  const { token: adminToken, envFile } = ensureAdminToken();
+  const env = buildServerEnv(options, adminToken, envFile);
 
   // Fire-and-forget anonymous telemetry (opt-in; no-op when disabled).
   // Field list governed by plan/2026-06-30-f27-telemetry.md §2.

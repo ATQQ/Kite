@@ -2,9 +2,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
-import { createRequire } from 'node:module';
-
-const require = createRequire(import.meta.url);
+import { migrateConfigSecrets } from './credentials.js';
 
 export interface KiteGlobalConfig {
   serverUrl?: string;
@@ -17,6 +15,7 @@ export interface KiteGlobalConfig {
 }
 
 export interface KiteLocalEnv {
+  ADMIN_TOKEN?: string;
   KITE_SERVER_URL?: string;
   KITE_TOKEN?: string;
   KITE_DEPLOY_TOKEN?: string;
@@ -69,8 +68,7 @@ function hasPersistedSecrets(config: KiteGlobalConfig) {
 
 function withoutFileSecrets(config: KiteGlobalConfig): KiteGlobalConfig {
   try {
-    const credentials = require('./credentials.js') as typeof import('./credentials.js');
-    return credentials.migrateConfigSecrets(config);
+    return migrateConfigSecrets(config);
   } catch (error) {
     if (hasPersistedSecrets(config)) throw error;
     const next = { ...config };
@@ -165,20 +163,99 @@ export function envTokenKey(projectId: string, env?: string): string {
   return env ? `${projectId}:${env}` : projectId;
 }
 
-export function writeLocalEnvValue(key: keyof KiteLocalEnv, value: string, cwd = process.cwd()) {
-  const envPath = path.join(cwd, '.env.local');
-  const lines = fs.existsSync(envPath)
-    ? fs.readFileSync(envPath, 'utf-8').split(/\r?\n/)
-    : [];
-  let found = false;
-  const nextLines = lines.map((line) => {
-    if (line.trim().startsWith(`${key}=`)) {
-      found = true;
-      return `${key}=${value}`;
-    }
-    return line;
-  }).filter((line, index, arr) => line || index < arr.length - 1);
+export interface KiteServeState {
+  cwd: string;
+  envFile: string;
+  host: string;
+  port: number;
+  base?: string;
+  mode: 'foreground' | 'pm2';
+  pid?: number;
+  updatedAt: string;
+}
 
+export function getServeStatePath() {
+  return path.join(ensureKiteHome(), 'serve-state.json');
+}
+
+export function readServeState(): KiteServeState | null {
+  const filePath = path.join(getKiteHome(), 'serve-state.json');
+  if (!fs.existsSync(filePath)) return null;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.envFile !== 'string') return null;
+    return parsed as KiteServeState;
+  } catch {
+    return null;
+  }
+}
+
+export function writeServeState(state: KiteServeState) {
+  fs.writeFileSync(getServeStatePath(), `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+}
+
+export function clearServeState(matchPid?: number) {
+  const filePath = path.join(getKiteHome(), 'serve-state.json');
+  if (!fs.existsSync(filePath)) return;
+  if (matchPid !== undefined) {
+    const current = readServeState();
+    if (current && current.pid !== undefined && current.pid !== matchPid) return;
+  }
+  try { fs.rmSync(filePath, { force: true }); } catch { /* ignore */ }
+}
+
+export function readEnvFileValue(envPath: string, key: string): string | null {
+  if (!fs.existsSync(envPath)) return null;
+  const pattern = new RegExp(`^\\s*(?:export\\s+)?${key}\\s*=(.*)$`);
+  let found: string | null = null;
+  for (const line of fs.readFileSync(envPath, 'utf-8').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const match = line.match(pattern);
+    if (!match) continue;
+    const raw = match[1].trim();
+    if (
+      (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2)
+      || (raw.startsWith("'") && raw.endsWith("'") && raw.length >= 2)
+    ) {
+      found = raw.slice(1, -1);
+    } else {
+      found = raw;
+    }
+  }
+  return found && found.length > 0 ? found : null;
+}
+
+export function writeEnvFileValue(envPath: string, key: string, value: string) {
+  if (/[\r\n]/.test(value)) {
+    throw new Error(`${key} cannot contain newline characters.`);
+  }
+  const existed = fs.existsSync(envPath);
+  const rawLines = existed ? fs.readFileSync(envPath, 'utf-8').split(/\r?\n/) : [];
+  while (rawLines.length > 0 && rawLines[rawLines.length - 1] === '') rawLines.pop();
+
+  const pattern = new RegExp(`^\\s*(?:export\\s+)?${key}\\s*=`);
+  let found = false;
+  const nextLines: string[] = [];
+  for (const line of rawLines) {
+    if (pattern.test(line)) {
+      if (!found) {
+        nextLines.push(`${key}=${value}`);
+        found = true;
+      }
+      continue;
+    }
+    nextLines.push(line);
+  }
   if (!found) nextLines.push(`${key}=${value}`);
-  fs.writeFileSync(envPath, `${nextLines.join('\n')}\n`);
+
+  fs.mkdirSync(path.dirname(envPath), { recursive: true });
+  fs.writeFileSync(envPath, `${nextLines.join('\n')}\n`, existed ? undefined : { mode: 0o600 });
+  if (!existed) {
+    try { fs.chmodSync(envPath, 0o600); } catch { /* windows */ }
+  }
+}
+
+export function writeLocalEnvValue(key: keyof KiteLocalEnv, value: string, cwd = process.cwd()) {
+  writeEnvFileValue(path.join(cwd, '.env.local'), key, value);
 }

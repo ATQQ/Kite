@@ -4,31 +4,33 @@ layout: home
 hero:
   name: Kite
   text: 自动化项目部署工具
-  tagline: 安装一个 CLI，就能启动 Web 管理端、Server 代理后端和部署上传能力。
+  tagline: 复制下面这段话发给你的 Agent，安装、启动、部署与协作全部交给它。
   actions:
-    - theme: brand
+    - theme: alt
+      text: Agent 接入
+      link: /guide/agent
+    - theme: alt
       text: 快速开始
       link: /guide/quick-start
 
 features:
-  - title: 一条命令启动
-    details: kite serve 会启动内置 Web 和 Server，首次运行自动创建 ~/.kite 数据目录。
+  - title: 一个包全部内置
+    details: 安装 @kitecd/cli 即包含 Web 管理台、Server 后端与 MCP 服务（kite mcp），无需额外安装或单独发布。
   - title: 升级不丢数据
-    details: 项目、Token、日志和默认部署目录都保存在用户 home 下，不跟随 npm 包更新被覆盖。
-  - title: Node/Bun 友好
-    details: 内置服务使用标准 HTTP/FS/Child Process 能力，并提供 --runtime 参数标记 node 或 bun。
+    details: 项目、日志和默认部署目录保存在 ~/.kite，Token 存入系统钥匙串，不跟随包更新被覆盖。
+  - title: Node / Bun 双运行时
+    details: 内置服务基于标准 HTTP 与子进程能力，通过 --runtime auto|node|bun 自由切换。
 ---
 
 <HomeStats />
 
 ## 适合什么场景
 
-Kite 适合个人服务器、内网环境、小团队项目和测试环境的快速部署。它不要求你在每个项目里维护复杂 SSH 脚本，也不要求先分别部署前端和后端服务。
+Kite 适合个人服务器、内网环境、小团队项目和测试环境的快速部署与多 Agent 协作。不需要在每个项目里维护复杂 SSH 脚本，也不需要分别部署前端、后端和 MCP 服务。
 
 典型流程：
 
-1. 安装 `@kitecd/cli`。
-2. 运行 `kite serve` 打开内置管理后台。
-3. 在 Web 管理端创建项目，复制项目 ID 和 Deploy Token。
-4. 在待部署项目里创建 `kite.config.json`。
-5. 运行 `kite push`，回到 Web 管理端查看部署状态和终端日志。
+1. 复制上方 prompt 发给你的 Agent（或手动安装 `@kitecd/cli` 并运行 `kite serve`）。
+2. 在 Web 管理台创建项目或工作空间。
+3. 需要部署时直接让 Agent 执行 `kite push`，或在管理台实时查看日志与终端。
+4. 需要多 Agent 协作时，从工作空间详情页复制接入 prompt 发给 Agent 即可自动接入 MCP。

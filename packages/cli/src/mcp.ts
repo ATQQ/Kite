@@ -1,9 +1,19 @@
+import fs from 'node:fs';
 import { detectGitContext } from './repo-key.js';
 import { resolveWorkspaceAuth, workspaceRequest } from './workspace.js';
 
 type Json = Record<string, any>;
+type Framing = 'ndjson' | 'content-length';
 
-const TOOLS = [
+const PKG_VERSION: string = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf-8')).version || '0.0.0';
+  } catch {
+    return '0.0.0';
+  }
+})();
+
+export const MCP_TOOLS = [
   {
     name: 'task_inbox',
     description: '列出当前 Agent 可领取的待办任务',
@@ -133,76 +143,90 @@ async function callTool(name: string, args: Json) {
   return toolText(`Unknown tool ${name}`, true);
 }
 
-function respond(id: number | string | null, result: unknown) {
-  writeMessage({ jsonrpc: '2.0', id, result });
+function respond(id: number | string | null, result: unknown, framing: Framing) {
+  writeMessage({ jsonrpc: '2.0', id, result }, framing);
 }
 
-function respondError(id: number | string | null, message: string) {
-  writeMessage({ jsonrpc: '2.0', id, error: { code: -32000, message } });
+function respondError(id: number | string | null, message: string, framing: Framing) {
+  writeMessage({ jsonrpc: '2.0', id, error: { code: -32000, message } }, framing);
 }
 
-function writeMessage(payload: unknown) {
-  const body = Buffer.from(JSON.stringify(payload));
-  process.stdout.write(`Content-Length: ${body.length}\r\n\r\n`);
-  process.stdout.write(body);
+function writeMessage(payload: unknown, framing: Framing) {
+  const json = JSON.stringify(payload);
+  if (framing === 'content-length') {
+    const body = Buffer.from(json, 'utf8');
+    process.stdout.write(`Content-Length: ${body.length}\r\n\r\n`);
+    process.stdout.write(body);
+    return;
+  }
+  process.stdout.write(`${json}\n`);
 }
 
-async function handle(message: Json) {
+async function handle(message: Json, framing: Framing) {
   const id = message.id ?? null;
   if (message.method === 'initialize') {
     respond(id, {
       protocolVersion: '2024-11-05',
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: 'kite', version: '1.10.0' },
-    });
+      serverInfo: { name: 'kite', version: PKG_VERSION },
+    }, framing);
     return;
   }
   if (message.method === 'notifications/initialized' || message.method === 'initialized') return;
+  if (message.method === 'ping') {
+    respond(id, {}, framing);
+    return;
+  }
   if (message.method === 'tools/list') {
-    respond(id, { tools: TOOLS });
+    respond(id, { tools: MCP_TOOLS }, framing);
     return;
   }
   if (message.method === 'tools/call') {
     try {
       const result = await callTool(message.params?.name, message.params?.arguments || {});
-      respond(id, result);
+      respond(id, result, framing);
     } catch (error: any) {
-      respond(id, toolText(error.message || 'tool failed', true));
+      respond(id, toolText(error.message || 'tool failed', true), framing);
     }
     return;
   }
-  if (id !== null) respondError(id, `Unsupported method ${message.method}`);
+  if (id !== null) respondError(id, `Unsupported method ${message.method}`, framing);
 }
 
 export async function runMcpServer() {
   const stdin = process.stdin;
-  stdin.setEncoding('utf8');
   let buffer = Buffer.alloc(0);
-  stdin.on('data', (chunk) => {
-    buffer = Buffer.concat([buffer, Buffer.from(chunk)]);
+  let lastFraming: Framing = 'ndjson';
+  stdin.on('data', (chunk: Buffer | string) => {
+    const part = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, 'utf8');
+    buffer = Buffer.concat([buffer, part]);
     while (true) {
-      const headerEnd = buffer.indexOf('\r\n\r\n');
-      if (headerEnd < 0) {
-        const lineEnd = buffer.indexOf('\n');
-        if (lineEnd < 0) return;
-        const line = buffer.subarray(0, lineEnd).toString('utf8').trim();
-        buffer = buffer.subarray(lineEnd + 1);
-        if (!line) continue;
-        try { void handle(JSON.parse(line)); } catch (error: any) { respondError(null, error.message); }
+      const prefix = buffer.subarray(0, 32).toString('utf8');
+      if (/^Content-Length:/i.test(prefix)) {
+        const headerEnd = buffer.indexOf('\r\n\r\n');
+        if (headerEnd < 0) return;
+        const header = buffer.subarray(0, headerEnd).toString('utf8');
+        const match = header.match(/Content-Length:\s*(\d+)/i);
+        if (!match) {
+          buffer = buffer.subarray(headerEnd + 4);
+          continue;
+        }
+        const length = Number(match[1]);
+        const start = headerEnd + 4;
+        if (buffer.length < start + length) return;
+        const body = buffer.subarray(start, start + length).toString('utf8');
+        buffer = buffer.subarray(start + length);
+        lastFraming = 'content-length';
+        try { void handle(JSON.parse(body), 'content-length'); } catch (error: any) { respondError(null, error.message, 'content-length'); }
         continue;
       }
-      const header = buffer.subarray(0, headerEnd).toString('utf8');
-      const match = header.match(/Content-Length:\s*(\d+)/i);
-      if (!match) {
-        buffer = buffer.subarray(headerEnd + 4);
-        continue;
-      }
-      const length = Number(match[1]);
-      const start = headerEnd + 4;
-      if (buffer.length < start + length) return;
-      const body = buffer.subarray(start, start + length).toString('utf8');
-      buffer = buffer.subarray(start + length);
-      try { void handle(JSON.parse(body)); } catch (error: any) { respondError(null, error.message); }
+      const lineEnd = buffer.indexOf('\n');
+      if (lineEnd < 0) return;
+      const line = buffer.subarray(0, lineEnd).toString('utf8').trim();
+      buffer = buffer.subarray(lineEnd + 1);
+      if (!line) continue;
+      lastFraming = 'ndjson';
+      try { void handle(JSON.parse(line), 'ndjson'); } catch (error: any) { respondError(null, error.message, lastFraming); }
     }
   });
   await new Promise<void>((resolve) => stdin.on('end', () => resolve()));

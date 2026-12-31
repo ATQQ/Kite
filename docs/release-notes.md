@@ -1,5 +1,35 @@
 # 更新日志
 
+## 未发布
+
+### Feature
+
+- 工作空间支持通过内置 MCP（`kite mcp`，随 `@kitecd/cli` 一并发布）管理任务与对齐项目：有 git remote 时关联或新建项目，无 git remote 时记为无关联任务；提供 `task_inbox`、`task_show`、`task_create`、`task_claim`、`task_update`、`task_release`、`project_resolve`、`workspace_board`
+- 对齐自动新建项目的部署路径改用 `default_deploy_path/<projectId>`（默认 `.deployments/<projectId>`），不再使用调用方本机目录；已有项目部署路径保持不变
+- 项目列表按工作空间分组，分类、环境、标签改为多选筛选并默认显示各自名称；恢复快捷视图与保存视图，补充旧视图字段兜底、空态复位与窄屏适配
+- 新增 `kite prompt [setup|deploy|connect]` 命令，输出面向 Agent 的安装、部署与工作空间接入指引（支持 `--lang zh|en`）
+
+### Bugfix
+
+- `kite reset-password` / `kite admin reset-password` 改为更新当前服务 `.env.local` 中的 `ADMIN_TOKEN`；服务端支持热加载，重置后无需重启
+- `kite push`、`kite doctor`、`kite verify` 改为从系统密钥环读取 Token，并补充 401 鉴权失败与服务不可达提示
+- `kite mcp` stdio 传输兼容换行分隔 JSON 与 `Content-Length` 帧头，并支持 `ping`
+- 修复全局配置写回在 Node ESM 环境下的循环依赖问题
+- 修复保存视图清空多选分类或环境后残留旧单值字段的问题
+- 修复工作空间列表空态与创建按钮缺失的 i18n 文案，登录页新增 Token 显隐切换
+
+### Security
+
+- 全局 Token 改为仅存系统密钥环，不再写入 `~/.kite/config.json`（仅 `kite init --token-store local` 写入 `.env.local`）；旧配置文件中的 Token 自动迁移并清理
+- macOS 改为通过系统 `/usr/bin/security` 读写登录钥匙串单项 `kitecd`，切换 Node 版本或升级 CLI 不再重复弹窗授权
+- Workspace Token 调用项目对齐接口时不再返回项目部署 Token
+
+### Docs
+
+- 文档首页与工作空间详情页增加可复制的 Agent 接入 Prompt
+- 完善「Agent 接入」文档页，明确 MCP 内置于 `@kitecd/cli`，补全接入流程与全部 8 个 MCP 工具说明
+- 同步更新 CLI、API 与 README，补充密钥环存储、MCP 工具、项目对齐接口与 `kite reset-password` 说明
+
 ## v1.10.0 (2026/10/14)
 
 ### Feature
