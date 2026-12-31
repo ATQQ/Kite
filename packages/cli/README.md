@@ -140,7 +140,7 @@ kite home
 | 分类 | 命令 | 说明 |
 | ---- | ---- | ---- |
 | 服务 | `kite serve` | 启动内置 Web + Server，支持 `--runtime auto\|node\|bun`、`--host`、`--port`、`--base`、`--pm2` |
-| 服务 | `kite admin reset-password [--random\|--password ...]` | 重置 Web 管理端 Admin Token，无需重启服务 |
+| 服务 | `kite reset-password [--random\|--password ...\|--env-file ...]` | 重置当前 `kite serve` 使用的 `.env.local` 中 `ADMIN_TOKEN`，运行中服务自动热生效（别名 `kite admin reset-password`） |
 | 配置 | `kite init` | 生成 `kite.config.json`（默认不写入 Token） |
 | 配置 | `kite config` | 查看当前项目合并后的生效配置 |
 | 配置 | `kite config:set <key> <value>` / `config:get` / `config:list` | 读写全局/项目配置，支持 `--global`、`--env <name>` |

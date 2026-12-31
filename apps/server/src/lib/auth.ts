@@ -1,4 +1,102 @@
 import { timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+interface AdminTokenEnvCache {
+  envPath: string;
+  explicit: boolean;
+  sig: string;
+  initialized: boolean;
+}
+
+let adminTokenCache: AdminTokenEnvCache | null = null;
+
+export function getAdminTokenEnvPath(): string {
+  const explicit = process.env.KITE_ENV_FILE?.trim();
+  if (explicit) return path.resolve(explicit);
+  return path.join(process.cwd(), '.env.local');
+}
+
+export function parseEnvFileValue(content: string, key: string): string | null {
+  const pattern = new RegExp(`^\\s*(?:export\\s+)?${key}\\s*=(.*)$`);
+  let found: string | null = null;
+  for (const line of content.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const match = line.match(pattern);
+    if (!match) continue;
+    const raw = match[1].trim();
+    if (
+      (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2)
+      || (raw.startsWith("'") && raw.endsWith("'") && raw.length >= 2)
+    ) {
+      found = raw.slice(1, -1);
+    } else {
+      found = raw;
+    }
+  }
+  return found && found.length > 0 ? found : null;
+}
+
+function statSignature(filePath: string): string {
+  try {
+    const stat = fs.statSync(filePath);
+    return `${stat.ino}:${stat.mtimeMs}:${stat.ctimeMs}:${stat.size}`;
+  } catch {
+    return 'missing';
+  }
+}
+
+function loadTokenFromEnvFile(envPath: string): string | null {
+  try {
+    const content = fs.readFileSync(envPath, 'utf-8');
+    return parseEnvFileValue(content, 'ADMIN_TOKEN');
+  } catch {
+    return null;
+  }
+}
+
+export function syncAdminTokenEnvCache(newToken: string, envPath = getAdminTokenEnvPath()): void {
+  process.env.ADMIN_TOKEN = newToken;
+  adminTokenCache = {
+    envPath,
+    explicit: Boolean(process.env.KITE_ENV_FILE?.trim()),
+    sig: statSignature(envPath),
+    initialized: true,
+  };
+}
+
+export function getCurrentAdminToken(): string | undefined {
+  const explicit = Boolean(process.env.KITE_ENV_FILE?.trim());
+  const envPath = getAdminTokenEnvPath();
+  const sig = statSignature(envPath);
+
+  if (!adminTokenCache || adminTokenCache.envPath !== envPath || adminTokenCache.explicit !== explicit) {
+    adminTokenCache = { envPath, explicit, sig, initialized: false };
+    if (explicit || !process.env.ADMIN_TOKEN) {
+      if (sig !== 'missing') {
+        const fromFile = loadTokenFromEnvFile(envPath);
+        if (fromFile) process.env.ADMIN_TOKEN = fromFile;
+      }
+    }
+    adminTokenCache.initialized = true;
+    return process.env.ADMIN_TOKEN;
+  }
+
+  if (sig !== adminTokenCache.sig) {
+    adminTokenCache.sig = sig;
+    if (sig !== 'missing') {
+      const fromFile = loadTokenFromEnvFile(envPath);
+      if (fromFile) process.env.ADMIN_TOKEN = fromFile;
+    }
+  }
+
+  return process.env.ADMIN_TOKEN;
+}
+
+export function __resetAdminTokenCache(): void {
+  adminTokenCache = null;
+}
 
 export function safeEqual(a: string | undefined | null, b: string | undefined | null): boolean {
   if (typeof a !== 'string' || typeof b !== 'string') return false;
@@ -16,7 +114,7 @@ export function extractBearerToken(headers: Record<string, string | undefined>):
 }
 
 export function verifyAdminToken(headers: Record<string, string | undefined>): boolean {
-  const expected = process.env.ADMIN_TOKEN;
+  const expected = getCurrentAdminToken();
   if (!expected) return false;
   const token = extractBearerToken(headers);
   if (!token) return false;
@@ -24,7 +122,7 @@ export function verifyAdminToken(headers: Record<string, string | undefined>): b
 }
 
 export function verifyAdminTokenValue(candidate: string | undefined | null): boolean {
-  const expected = process.env.ADMIN_TOKEN;
+  const expected = getCurrentAdminToken();
   if (!expected) return false;
   return safeEqual(candidate ?? '', expected);
 }

@@ -1,5 +1,5 @@
 import { Elysia } from 'elysia';
-import { verifyAdminToken, verifyAdminTokenValue, safeEqual, loginGuard, loginFailure, loginSuccess } from '../lib/auth.js';
+import { verifyAdminToken, verifyAdminTokenValue, loginGuard, loginFailure, loginSuccess } from '../lib/auth.js';
 import { writeAudit } from '../lib/audit.js';
 import { db } from '../db/index.js';
 import { detectClientIp, resolveClientIp } from '../lib/client-ip.js';
@@ -166,7 +166,7 @@ export async function decideTerminalUpgrade(ctx: TerminalUpgradeContext): Promis
   }
 
   // 6. Token check
-  const tokenValid = verifyAdminTokenValue(token) && safeEqual(token, process.env.ADMIN_TOKEN || '');
+  const tokenValid = verifyAdminTokenValue(token);
   if (!tokenValid) {
     loginFailure(ip);
     return { ok: false, status: 401, reason: 'invalid-token' };

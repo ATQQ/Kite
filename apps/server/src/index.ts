@@ -26,6 +26,7 @@ import { shutdownAllSessions } from "./lib/terminal.js";
 import { staticPlugin } from "./static.js";
 import { ensureDbReady } from "./db/index.js";
 import { detectClientIp, CLIENT_IP_HEADER } from "./lib/client-ip.js";
+import { getCurrentAdminToken } from "./lib/auth.js";
 import { moduleLogger, pickTraceId, rootLogger } from "./lib/logger.js";
 import { randomUUID } from "node:crypto";
 import http from "node:http";
@@ -272,8 +273,9 @@ server.listen(port, host, () => {
   );
 });
 
-const adminTokenPreview = process.env.ADMIN_TOKEN
-  ? `${process.env.ADMIN_TOKEN.slice(0, 4)}****${process.env.ADMIN_TOKEN.slice(-4)}`
+const activeAdminToken = getCurrentAdminToken();
+const adminTokenPreview = activeAdminToken
+  ? `${activeAdminToken.slice(0, 4)}****${activeAdminToken.slice(-4)}`
   : '未设置 (请通过 .env.local 配置)';
 rootLogger.info({ module: 'boot' }, `Admin token: ${adminTokenPreview}`);
 

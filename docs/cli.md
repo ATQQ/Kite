@@ -221,7 +221,7 @@ npm uninstall -g pm2
 
 ## 三、重置管理端密码
 
-管理端登录密码本质上是存储在 `~/.kite/kite.db` 中的 Admin Token。运行中的 `kite serve` 会在每次请求时读取该文件，因此修改后无需重启后端服务。
+管理端登录密码是当前 `kite serve` 服务使用的 `.env.local` 中的 `ADMIN_TOKEN`。运行中的 `kite serve`（前台或 `--pm2` 模式）会在请求校验时自动检测 `.env.local` 变更并热加载，因此重置后**无需重启服务**，旧 Token 会立即失效。
 
 交互式重置：
 
@@ -234,11 +234,14 @@ kite admin reset-password
 也可以非交互式执行：
 
 ```bash
-# 生成随机 Admin Token
+# 生成强随机 Admin Token（推荐）
 kite admin reset-password --random
 
 # 手动指定 Admin Token
 kite admin reset-password --password "your-new-admin-password"
+
+# 指定目标 .env.local 路径（默认自动定位当前目录或正在运行的 kite serve 的 .env.local）
+kite admin reset-password --random --env-file /path/to/.env.local
 ```
 
 也可以使用短命令别名：
@@ -247,7 +250,10 @@ kite admin reset-password --password "your-new-admin-password"
 kite reset-password --random
 ```
 
-重置后，用命令输出的新 Admin Token 重新登录 Web 管理端即可。
+> 说明：
+> - 该命令只修改 `.env.local` 中的 `ADMIN_TOKEN` 行，保留其余环境变量与注释；首次创建文件权限为 `0600`。
+> - 不再读写旧版 `~/.kite/kite.db.json`；如检测到该文件残留历史 `adminToken`，会打印提示但不改动原文件。
+> - 重置后直接用新 `ADMIN_TOKEN` 重新登录 Web 管理端即可；若本机同时使用 `kite doctor` / `kite list` 等命令连接该服务，请再执行 `kite auth set --token <新Token>` 同步系统钥匙串。
 
 ## 四、打包验证 (kite build)
 

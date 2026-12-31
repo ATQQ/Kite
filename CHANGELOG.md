@@ -11,6 +11,7 @@
 
 ### Bugfix
 
+- 重做 `kite reset-password` / `kite admin reset-password`：废弃旧版 `LocalStore`（`~/.kite/kite.db.json`），改为直接更新当前 `kite serve` 服务使用的 `.env.local` 中 `ADMIN_TOKEN`（保留其余变量，新建权限 `0600`，支持 `--random` / `--password` / `--env-file` 与交互模式）；服务端支持自动热加载 `.env.local` 的 `ADMIN_TOKEN`，重置后无需重启即刻生效
 - `kite push`、`kite doctor`、`kite verify` 从系统密钥环读取 Token，并改进 Admin Token 校验失败（401）及服务不可达时的排查提示
 - `kite mcp` stdio 传输自动匹配换行分隔 JSON（MCP 2024-11-05 规范）与 `Content-Length` 帧头，并支持 `ping` 心跳
 - 修复 `kite` 全局配置写回在 Node ESM 环境下的循环依赖加载问题
